@@ -1,6 +1,7 @@
 from app.db.unit_of_work import SqlAlchemyUnitOfWork
 from app.db.orm import SessionFactory
 from app.entities.provider_config import ProviderConfig
+from app.providers.llm_provider_secrets import LLMProviderRole
 from app.providers.registry import ProviderRegistry
 from app.repositories.provider_config_repository import ProviderConfigRepository
 
@@ -15,7 +16,7 @@ def activate_persisted_provider(
     if config is None:
         ProviderRegistry.clear()
         return None
-    ProviderRegistry.activate(config)
+    ProviderRegistry.activate(config, role=LLMProviderRole.CHAT)
     return config
 
 
@@ -43,8 +44,9 @@ class ProviderService:
             repo.save(config)
             uow.commit()
 
-            if ProviderRegistry.get_active_config() and ProviderRegistry.get_active_config().id == config_id:
-                ProviderRegistry.activate(config)
+            active_config = ProviderRegistry.get_active_config(LLMProviderRole.CHAT)
+            if active_config and active_config.id == config_id:
+                ProviderRegistry.activate(config, role=LLMProviderRole.CHAT)
         return config
 
     def activate(self, config_id: str) -> ProviderConfig | None:
@@ -58,7 +60,7 @@ class ProviderService:
             repo.save(config)
             uow.commit()
 
-        ProviderRegistry.activate(config)
+        ProviderRegistry.activate(config, role=LLMProviderRole.CHAT)
         return config
 
     def get_active(self) -> ProviderConfig | None:

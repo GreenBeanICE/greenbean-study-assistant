@@ -96,6 +96,7 @@ class OutlineCandidateService:
             )
             parsed = json.loads(response.content)
             sections = parsed.get("sections", parsed)
+            sections = self._top_level_sections_only(sections)
             candidate = {
                 "id": "llm_outline",
                 "document_id": document_id,
@@ -111,6 +112,28 @@ class OutlineCandidateService:
                 source="llm_outline",
                 reason=f"AI 大纲生成不可用: {exc}",
             )
+
+    def _top_level_sections_only(self, sections: Any) -> list[dict[str, Any]]:
+        if not isinstance(sections, list):
+            return []
+        top_level_sections = [
+            section
+            for section in sections
+            if isinstance(section, dict)
+            and section.get("level") == 1
+            and section.get("parent_temp_id") is None
+        ]
+        normalized: list[dict[str, Any]] = []
+        for order, section in enumerate(top_level_sections):
+            normalized.append(
+                {
+                    **section,
+                    "level": 1,
+                    "parent_temp_id": None,
+                    "order_index": order,
+                }
+            )
+        return normalized
 
     def validate_candidate(self, candidate: dict[str, Any], *, page_index) -> None:
         if candidate.get("status") != "available":
@@ -188,7 +211,11 @@ class OutlineCandidateService:
             )
             for page in page_index.pages
         )
-        return f"""Create an outline candidate for this text-version PDF.
+        return f"""Create a top-level outline candidate for this text-version PDF.
+
+Return only course-level or chapter-level sections. Do not return subsections,
+examples, exercises, nested headings, or child sections. Every returned section
+must have "level": 1 and "parent_temp_id": null.
 
 Return strict JSON:
 {{

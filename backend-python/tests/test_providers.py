@@ -6,7 +6,11 @@ from app.api.provider_controller import ProviderController
 from app.entities.provider_config import ProviderConfig
 from app.enums.api_mode import ApiMode
 from app.providers.base import ChatResult, ProviderConfigurationError
-from app.providers.chat_provider_secrets import chat_api_key_secret_ref
+from app.providers.llm_provider_secrets import (
+    LLMProviderRole,
+    llm_api_key_secret_ref,
+    set_runtime_llm_provider_secrets_path,
+)
 from app.providers.openai_compat_provider import OpenAICompatibleProvider
 from app.providers.registry import ProviderNotFoundError, ProviderRegistry
 from app.repositories.provider_config_repository import ProviderConfigRepository
@@ -39,25 +43,25 @@ class TestProviderRegistry:
 
     def test_activate_and_get_active(self):
         config = make_config(name="test-openai", is_active=True)
-        provider = ProviderRegistry.activate(config)
-        assert ProviderRegistry.get_active() is provider
-        assert ProviderRegistry.get_active_config().name == "test-openai"
+        provider = ProviderRegistry.activate(config, role=LLMProviderRole.CHAT)
+        assert ProviderRegistry.get_active(LLMProviderRole.CHAT) is provider
+        assert ProviderRegistry.get_active_config(LLMProviderRole.CHAT).name == "test-openai"
 
     def test_get_active_raises_when_none_activated(self):
         ProviderRegistry.clear()
-        with pytest.raises(ProviderNotFoundError, match="当前没有激活的 provider"):
-            ProviderRegistry.get_active()
+        with pytest.raises(ProviderNotFoundError, match="当前没有激活的 chat provider"):
+            ProviderRegistry.get_active(LLMProviderRole.CHAT)
 
     def test_activate_replaces_previous(self):
-        ProviderRegistry.activate(make_config(name="a"))
-        ProviderRegistry.activate(make_config(name="b"))
-        assert ProviderRegistry.get_active_config().name == "b"
+        ProviderRegistry.activate(make_config(name="a"), role=LLMProviderRole.CHAT)
+        ProviderRegistry.activate(make_config(name="b"), role=LLMProviderRole.CHAT)
+        assert ProviderRegistry.get_active_config(LLMProviderRole.CHAT).name == "b"
 
     def test_clear_resets_active(self):
-        ProviderRegistry.activate(make_config(name="t"))
+        ProviderRegistry.activate(make_config(name="t"), role=LLMProviderRole.CHAT)
         ProviderRegistry.clear()
         with pytest.raises(ProviderNotFoundError):
-            ProviderRegistry.get_active()
+            ProviderRegistry.get_active(LLMProviderRole.CHAT)
 
     def test_unsupported_api_mode_raises(self):
         config = ProviderConfig.model_construct(
@@ -111,13 +115,17 @@ class TestOpenAICompatibleProvider:
     @patch("app.providers.openai_compat_provider.AsyncOpenAI")
     def test_initializes_with_secret_ref(self, MockAsyncOpenAI, tmp_path, monkeypatch):
         import json
-        from app.providers import chat_provider_secrets
 
-        secrets_path = tmp_path / "chat_providers.json"
+        secrets_path = tmp_path / "llm_providers.json"
         secrets_path.write_text(
             json.dumps(
                 {
-                    "active": "secret-provider",
+                    "active": {
+                        "outline": "secret-provider",
+                        "section_analysis": "secret-provider",
+                        "chat": "secret-provider",
+                        "classification": "secret-provider",
+                    },
                     "providers": {
                         "secret-provider": {
                             "api_mode": "openai-compat",
@@ -131,34 +139,37 @@ class TestOpenAICompatibleProvider:
             ),
             encoding="utf-8",
         )
-        monkeypatch.setattr(
-            chat_provider_secrets,
-            "DEFAULT_CHAT_PROVIDERS_SECRETS_PATH",
-            secrets_path,
-        )
+        set_runtime_llm_provider_secrets_path(secrets_path)
 
-        OpenAICompatibleProvider(
-            ProviderConfig(
-                name="secret-provider",
-                api_mode=ApiMode.OPENAI_COMPAT,
-                api_key=chat_api_key_secret_ref("secret-provider"),
-                api_host="https://api.test.com/v1",
-                model_id="test-model",
-                display_name="Secret Provider",
+        try:
+            OpenAICompatibleProvider(
+                ProviderConfig(
+                    name="secret-provider",
+                    api_mode=ApiMode.OPENAI_COMPAT,
+                    api_key=llm_api_key_secret_ref("secret-provider"),
+                    api_host="https://api.test.com/v1",
+                    model_id="test-model",
+                    display_name="Secret Provider",
+                )
             )
-        )
+        finally:
+            set_runtime_llm_provider_secrets_path(None)
 
         assert MockAsyncOpenAI.call_args.kwargs["api_key"] == "real-secret-key"
 
     def test_secret_ref_parse_failure_does_not_leak_key(self, tmp_path, monkeypatch):
         import json
-        from app.providers import chat_provider_secrets
 
-        secrets_path = tmp_path / "chat_providers.json"
+        secrets_path = tmp_path / "llm_providers.json"
         secrets_path.write_text(
             json.dumps(
                 {
-                    "active": "secret-provider",
+                    "active": {
+                        "outline": "secret-provider",
+                        "section_analysis": "secret-provider",
+                        "chat": "secret-provider",
+                        "classification": "secret-provider",
+                    },
                     "providers": {
                         "secret-provider": {
                             "api_mode": "openai-compat",
@@ -172,23 +183,22 @@ class TestOpenAICompatibleProvider:
             ),
             encoding="utf-8",
         )
-        monkeypatch.setattr(
-            chat_provider_secrets,
-            "DEFAULT_CHAT_PROVIDERS_SECRETS_PATH",
-            secrets_path,
-        )
+        set_runtime_llm_provider_secrets_path(secrets_path)
 
-        with pytest.raises(ProviderConfigurationError) as exc_info:
-            OpenAICompatibleProvider(
-                ProviderConfig(
-                    name="missing-provider",
-                    api_mode=ApiMode.OPENAI_COMPAT,
-                    api_key=chat_api_key_secret_ref("missing-provider"),
-                    api_host="https://api.test.com/v1",
-                    model_id="test-model",
-                    display_name="Missing Provider",
+        try:
+            with pytest.raises(ProviderConfigurationError) as exc_info:
+                OpenAICompatibleProvider(
+                    ProviderConfig(
+                        name="missing-provider",
+                        api_mode=ApiMode.OPENAI_COMPAT,
+                        api_key=llm_api_key_secret_ref("missing-provider"),
+                        api_host="https://api.test.com/v1",
+                        model_id="test-model",
+                        display_name="Missing Provider",
+                    )
                 )
-            )
+        finally:
+            set_runtime_llm_provider_secrets_path(None)
 
         assert "real-secret-key" not in str(exc_info.value)
 
@@ -242,7 +252,7 @@ class TestProviderService:
                 with patch.object(ProviderConfigRepository, "deactivate_all"):
                     result = ProviderService(uow=mock_uow).activate("some-id")
                     assert result.is_active is True
-                    MockRegistry.activate.assert_called_once_with(config)
+                    MockRegistry.activate.assert_called_once_with(config, role=LLMProviderRole.CHAT)
 
     @patch("app.services.provider_service.ProviderRegistry")
     def test_activate_nonexistent(self, MockRegistry, mock_uow):
@@ -271,7 +281,8 @@ class TestProviderService:
             with patch.object(ProviderConfigRepository, "save"):
                 result = ProviderService(uow=mock_uow).update(config.id, {"display_name": "Updated"})
                 assert result.display_name == "Updated"
-                MockRegistry.activate.assert_called_once_with(config)
+                MockRegistry.get_active_config.assert_called_once_with(LLMProviderRole.CHAT)
+                MockRegistry.activate.assert_called_once_with(config, role=LLMProviderRole.CHAT)
 
     def test_get_active(self, mock_uow):
         config = make_config(is_active=True)

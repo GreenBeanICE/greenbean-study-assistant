@@ -1,5 +1,6 @@
-﻿from app.agents.classification_agent import RouterAgent
+from app.agents.classification_agent import RouterAgent
 from app.prompts.chat_prompts import CHAT_SYSTEM_PROMPT, CHAT_USER_PROMPT_TPL
+from app.providers.llm_provider_secrets import LLMProviderRole
 from app.providers.registry import ProviderRegistry
 from app.schemas.chat_schema import ChatRequest, ChatResponse
 
@@ -19,7 +20,7 @@ class ChatAgent:
             "d'être traités comme des objets d'une classe commune."
         )
 
-        provider = ProviderRegistry.get_active()
+        provider = ProviderRegistry.get_active(LLMProviderRole.CHAT)
         response = await provider.chat_completion(
             messages=[
                 {"role": "system", "content": CHAT_SYSTEM_PROMPT},

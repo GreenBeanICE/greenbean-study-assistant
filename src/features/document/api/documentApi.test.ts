@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   confirmOutlineCandidate,
+  listDocuments,
   uploadDocument,
 } from "./documentApi";
 
@@ -34,7 +35,7 @@ describe("documentApi", () => {
     );
 
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/documents/upload",
+      "http://127.0.0.1:8000/api/documents/upload",
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
     );
     expect(result.documentId).toBe("doc-1");
@@ -76,5 +77,46 @@ describe("documentApi", () => {
       index: "1",
     });
     expect(result.sectionUnitLinksStatus).toBe("metadata_fallback");
+  });
+
+  it("lists persisted documents through the backend endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        data: {
+          documents: [
+            {
+              id: "doc-1",
+              filename: "persisted-course.pdf",
+              title: "persisted-course",
+              file_type: "pdf",
+              file_path: "data/uploads/doc-1-persisted-course.pdf",
+              page_count: 33,
+              status: "parsed",
+            },
+          ],
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await listDocuments();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(result).toEqual([
+      {
+        id: "doc-1",
+        filename: "persisted-course.pdf",
+        title: "persisted-course",
+        fileType: "pdf",
+        filePath: "data/uploads/doc-1-persisted-course.pdf",
+        pageCount: 33,
+        status: "parsed",
+      },
+    ]);
   });
 });

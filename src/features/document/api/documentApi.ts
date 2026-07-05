@@ -1,4 +1,5 @@
 import type { SectionNode } from "../../../types/section";
+import { apiUrl } from "../../../lib/apiBase";
 
 export type OutlineCandidateSource = "pdf_outline" | "llm_outline";
 export type OutlineCandidateStatus = "available" | "unavailable";
@@ -32,6 +33,16 @@ export interface UploadedDocument {
     pages: unknown[];
   };
   outlineCandidates: OutlineCandidate[];
+}
+
+export interface PersistedDocument {
+  id: string;
+  filename: string;
+  title: string;
+  fileType: string;
+  filePath: string;
+  pageCount: number | null;
+  status: string;
 }
 
 export interface ConfirmOutlineResult {
@@ -75,6 +86,21 @@ interface UploadApiResponse {
   };
 }
 
+interface ListDocumentsApiResponse {
+  code: number;
+  data: {
+    documents: Array<{
+      id: string;
+      filename: string;
+      title: string;
+      file_type: string;
+      file_path: string;
+      page_count: number | null;
+      status: string;
+    }>;
+  };
+}
+
 interface ConfirmApiResponse {
   code: number;
   data: {
@@ -91,10 +117,29 @@ interface ConfirmApiResponse {
   };
 }
 
+export async function listDocuments(): Promise<PersistedDocument[]> {
+  const response = await fetch(apiUrl("/api/documents"), {
+    method: "GET",
+  });
+  if (!response.ok) {
+    throw new Error(`Document list failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as ListDocumentsApiResponse;
+  return payload.data.documents.map((document) => ({
+    id: document.id,
+    filename: document.filename,
+    title: document.title,
+    fileType: document.file_type,
+    filePath: document.file_path,
+    pageCount: document.page_count,
+    status: document.status,
+  }));
+}
+
 export async function uploadDocument(file: File): Promise<UploadedDocument> {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch("/api/documents/upload", {
+  const response = await fetch(apiUrl("/api/documents/upload"), {
     method: "POST",
     body: formData,
   });
@@ -120,7 +165,7 @@ export async function confirmOutlineCandidate(
   documentId: string,
   candidate: OutlineCandidate,
 ): Promise<ConfirmOutlineResult> {
-  const response = await fetch(`/api/documents/${encodeURIComponent(documentId)}/outline/confirm`, {
+  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/confirm`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ candidate: toApiCandidate(candidate) }),

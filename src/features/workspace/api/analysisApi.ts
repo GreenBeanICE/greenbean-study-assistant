@@ -1,4 +1,5 @@
 import type { ContentBlock, SourceCitation, SourcePage } from "../../../types/section";
+import { apiUrl } from "../../../lib/apiBase";
 
 interface ApiSourceCitation {
   id: string;
@@ -66,7 +67,7 @@ export class SectionAnalysisApiError extends Error {
 }
 
 export async function analyzeSection(sectionId: string): Promise<SectionAnalysisViewModel> {
-  const response = await fetch(`/api/analysis/sections/${encodeURIComponent(sectionId)}`, {
+  const response = await fetch(apiUrl(`/api/analysis/sections/${encodeURIComponent(sectionId)}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({

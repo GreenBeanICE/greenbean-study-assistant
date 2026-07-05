@@ -32,16 +32,28 @@ class DocumentRepository:
         model = self.session.get(DocumentRecordModel, document_id)
         if model is None:
             return None
-        return DocumentRecord(
-            id=model.id,
-            workspace_id=model.workspace_id,
-            title=model.title,
-            original_filename=model.original_filename,
-            file_type=model.file_type,
-            file_path=model.file_path,
-            file_hash=model.file_hash,
-            status=model.status,
-            page_count=model.page_count,
-            created_at=model.created_at,
-            updated_at=model.updated_at,
+        return _model_to_entity(model)
+
+    def list_all(self) -> list[DocumentRecord]:
+        models = (
+            self.session.query(DocumentRecordModel)
+            .order_by(DocumentRecordModel.updated_at.desc())
+            .all()
         )
+        return [_model_to_entity(model) for model in models]
+
+
+def _model_to_entity(model: DocumentRecordModel) -> DocumentRecord:
+    return DocumentRecord(
+        id=model.id,
+        workspace_id=model.workspace_id,
+        title=model.title,
+        original_filename=model.original_filename,
+        file_type=model.file_type,
+        file_path=model.file_path,
+        file_hash=model.file_hash,
+        status=model.status,
+        page_count=model.page_count,
+        created_at=model.created_at,
+        updated_at=model.updated_at,
+    )

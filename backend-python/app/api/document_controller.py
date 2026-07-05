@@ -1,18 +1,23 @@
 ﻿"""
 文档接口控制器，提供文档上传、列表和详情相关 API。
 """
+from pathlib import Path
+import re
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from fastapi import status as http_status
 from sqlalchemy.orm import Session
 
+from app.config.settings import get_project_root
 from app.db.connection import get_db_session
 from app.entities import DocumentRecord, Section
 from app.providers.embedding_registry import (
     EmbeddingProviderNotFoundError,
     EmbeddingProviderRegistry,
 )
+from app.providers.llm_provider_secrets import LLMProviderRole
 from app.providers.registry import ProviderNotFoundError, ProviderRegistry
 from app.rag.vector_index_builder import SQLiteVecIndexBuilder
 from app.repositories.chunk_repository import ChunkRepository
@@ -29,6 +34,8 @@ from app.services.section_service import (
 from app.utils.file_utils import is_supported, get_extension
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
+UPLOADS_RELATIVE_DIR = Path("data") / "uploads"
+SAFE_FILENAME_PATTERN = re.compile(r"[^A-Za-z0-9._-]+")
 
 # ---- 错误响应定义（供 @router 装饰器复用） ----
 _RESPONSE_400_BAD_REQUEST = {
@@ -57,6 +64,24 @@ def get_ingest_service(
     )
 
 
+def get_uploads_dir() -> Path:
+    return get_project_root() / UPLOADS_RELATIVE_DIR
+
+
+@router.get("")
+async def list_documents(
+    session: Annotated[Session, Depends(get_db_session)],
+):
+    documents = DocumentRepository(session).list_all()
+    return {
+        "code": 200,
+        "message": "文档列表获取成功",
+        "data": {
+            "documents": [_document_list_item_to_dict(document) for document in documents],
+        },
+    }
+
+
 @router.post(
     "/upload",
     responses=_RESPONSE_400_AND_500,
@@ -64,6 +89,7 @@ def get_ingest_service(
 async def upload_document(
     file: Annotated[UploadFile, File(...)],
     ingest_service: Annotated[DocumentIngestService, Depends(get_ingest_service)],
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
 ):
     """
     接收前端通过 FormData 传来的文件，调用 Service 流水线进行解析与导入。
@@ -92,8 +118,17 @@ async def upload_document(
         if not file_content:
             raise HTTPException(status_code=400, detail="文件内容为空")
         
+        relative_file_path, absolute_file_path = _build_upload_path(
+            file.filename,
+            uploads_dir=uploads_dir,
+        )
+
         # 进入导入流水线
-        result = ingest_service.ingest_document(file.filename, file_content)
+        result = ingest_service.ingest_document(
+            file.filename,
+            file_content,
+            file_path=relative_file_path,
+        )
         if "page_index" not in result:
             return {
                 "code": 200,
@@ -109,7 +144,7 @@ async def upload_document(
             chat_provider=None,
         )
         try:
-            chat_provider = ProviderRegistry.get_active()
+            chat_provider = ProviderRegistry.get_active(LLMProviderRole.OUTLINE)
             candidates["outline_candidates"][1] = await outline_service.build_llm_candidate(
                 document_id=result["document_id"],
                 page_index=page_index,
@@ -117,6 +152,7 @@ async def upload_document(
             )
         except ProviderNotFoundError:
             pass
+        _save_upload_file(absolute_file_path, file_content)
         ingest_service.commit()
         
         return {
@@ -239,6 +275,36 @@ def _document_to_dict(document: DocumentRecord) -> dict[str, Any]:
         "created_at": document.created_at.isoformat(),
         "updated_at": document.updated_at.isoformat(),
     }
+
+
+def _document_list_item_to_dict(document: DocumentRecord) -> dict[str, Any]:
+    return {
+        "id": document.id,
+        "filename": document.original_filename,
+        "title": document.title,
+        "file_type": document.file_type.value,
+        "file_path": document.file_path,
+        "page_count": document.page_count,
+        "status": document.status.value,
+    }
+
+
+def _build_upload_path(filename: str, *, uploads_dir: Path | None = None) -> tuple[str, Path]:
+    safe_filename = _safe_filename(Path(filename).name)
+    relative_path = UPLOADS_RELATIVE_DIR / f"{uuid4()}-{safe_filename}"
+    absolute_path = (uploads_dir or get_uploads_dir()) / relative_path.name
+    return relative_path.as_posix(), absolute_path
+
+
+def _safe_filename(filename: str) -> str:
+    name = filename.strip() or "upload"
+    safe_name = SAFE_FILENAME_PATTERN.sub("_", name).strip("._")
+    return safe_name or "upload"
+
+
+def _save_upload_file(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
 
 
 def _section_to_dict(section: Section) -> dict[str, Any]:

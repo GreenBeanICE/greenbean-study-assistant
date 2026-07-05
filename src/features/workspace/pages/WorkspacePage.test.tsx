@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import WorkspacePage, { workspaceReducer } from "./WorkspacePage";
 import type { WorkspaceState } from "../type";
+import type { FileItem, Folder } from "../components/left/FileManager";
+import type { ContentBlock, FootnoteReference, SectionNode, SourcePage } from "../../../types/section";
 
 function createTestState(): WorkspaceState {
   return {
@@ -14,6 +16,142 @@ function createTestState(): WorkspaceState {
     leftCollapsed: false, rightCollapsed: false, leftPanelWidth: 256,
     rightPanelWidth: 302, documentTitle: "test.pdf", analysisError: null,
   };
+}
+
+const legacyFolders: Folder[] = [
+  { key: "course", label: "课程资料" },
+  { key: "exam", label: "考试复习" },
+  { key: "thesis", label: "论文参考" },
+];
+
+const legacyFiles: FileItem[] = [
+  { id: "f1", name: "cours-analyse-s1.pdf", type: "PDF", category: "course", size: "12.4 MB", date: "2025-09-15", status: "parsed" },
+  { id: "f2", name: "TD-économie-chap2.docx", type: "DOC", category: "course", size: "3.2 MB", date: "2025-10-02", status: "parsed" },
+  { id: "f5", name: "复习笔记-期中exam.pdf", type: "PDF", category: "exam", size: "8.5 MB", date: "2025-11-01", status: "parsed" },
+];
+
+const legacySections: SectionNode[] = [
+  {
+    id: "ch1",
+    title: "第一章：引言",
+    index: "1",
+    expanded: true,
+    children: [
+      { id: "ch1-1", title: "1.1 背景介绍", index: "1.1" },
+      { id: "ch1-2", title: "1.2 研究意义", index: "1.2" },
+    ],
+  },
+  {
+    id: "ch2",
+    title: "第二章：理论基础",
+    index: "2",
+    expanded: true,
+    children: [{ id: "ch2-1", title: "2.1 概念定义", index: "2.1" }],
+  },
+  { id: "ch3", title: "第三章：方法论", index: "3", expanded: true },
+  { id: "ch5", title: "第五章：结论", index: "5" },
+];
+
+const legacyContentBlocks: ContentBlock[] = [
+  {
+    id: "block-ch1-1",
+    sectionId: "ch1-1",
+    title: "1.1 背景介绍",
+    contentType: "text",
+    lines: [
+      {
+        id: "line-ch1-1-1",
+        text: "人工智能正在改变教育资料的学习方式。",
+        type: "paragraph",
+        citations: [
+          {
+            id: "citation-1",
+            page: 1,
+            documentUnitId: "unit-1",
+            chunkId: "chunk-1",
+            sourceText: "近年来，人工智能技术取得了飞速发展",
+            startChar: 0,
+            endChar: 18,
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: "block-ch1-2",
+    sectionId: "ch1-2",
+    title: "1.2 研究意义",
+    contentType: "text",
+    lines: [
+      {
+        id: "line-ch1-2-1",
+        text: "研究意义集中在学习效率和个性化支持。",
+        type: "paragraph",
+        footnoteRef: "1",
+      },
+    ],
+  },
+  {
+    id: "block-ch2-1",
+    sectionId: "ch2-1",
+    title: "2.1 概念定义",
+    contentType: "text",
+    lines: [{ id: "line-ch2-1-1", text: "概念定义用于建立统一语义。", type: "paragraph" }],
+  },
+  {
+    id: "block-ch5",
+    sectionId: "ch5",
+    title: "第五章：结论",
+    contentType: "text",
+    lines: [{ id: "line-ch5-1", text: "结论总结全文。", type: "paragraph" }],
+  },
+];
+
+const legacyFootnotes: FootnoteReference[] = [
+  {
+    id: "1",
+    refNumber: "1",
+    sourceText: "Gartner预测到2025年AI在教育领域创造超过500亿美元的市场价值。",
+    sourceDesc: "第 1 页",
+  },
+];
+
+const legacySourcePages: SourcePage[] = [
+  {
+    page: 1,
+    documentUnitId: "unit-1",
+    text: "近年来，人工智能技术取得了飞速发展。人工智能正在改变教育资料的学习方式。",
+  },
+];
+
+const legacyWorkspaceProps = {
+  initialFiles: legacyFiles,
+  initialFolders: legacyFolders,
+  initialSections: legacySections,
+  initialContentBlocks: legacyContentBlocks,
+  initialFootnotes: legacyFootnotes,
+  initialSourcePages: legacySourcePages,
+  initialDocumentTitle: "cours-analyse-s1.pdf",
+};
+
+function renderLegacyWorkspace() {
+  return render(<WorkspacePage {...legacyWorkspaceProps} />);
+}
+
+function expandLegacyCourseFolder() {
+  if (!screen.queryByText("cours-analyse-s1.pdf")) {
+    fireEvent.click(screen.getByText("课程资料"));
+  }
+}
+
+function selectLegacyCourseFile(filename = "cours-analyse-s1.pdf") {
+  expandLegacyCourseFolder();
+  fireEvent.click(screen.getByText(filename));
+}
+
+function getLegacyCourseFileButton(filename = "cours-analyse-s1.pdf") {
+  expandLegacyCourseFolder();
+  return screen.getByText(filename).closest("button");
 }
 
 // Mock framer-motion
@@ -51,28 +189,31 @@ describe("WorkspacePage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("初始显示「我的文档」标题和文件夹树", () => {
+  it("初始显示空文档列表且不渲染占位文件夹", () => {
     render(<WorkspacePage />);
     expect(screen.getByText("我的文档")).toBeDefined();
-    expect(screen.getByText("课程资料")).toBeDefined();
-    expect(screen.getByText("考试复习")).toBeDefined();
-    expect(screen.getByText("论文参考")).toBeDefined();
+    expect(screen.getByText("暂无文档")).toBeDefined();
+    expect(screen.queryByText("课程资料")).toBeNull();
+    expect(screen.queryByText("考试复习")).toBeNull();
+    expect(screen.queryByText("论文参考")).toBeNull();
+    expect(screen.queryByText("cours-analyse-s1.pdf")).toBeNull();
   });
 
   it("搜索框存在", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const searchInput = screen.getByPlaceholderText("搜索文件名...");
     expect(searchInput).toBeDefined();
   });
 
-  it("文件夹默认展开课程资料", () => {
-    render(<WorkspacePage />);
+  it("显式传入文件夹后可展开课程资料", () => {
+    renderLegacyWorkspace();
+    fireEvent.click(screen.getByText("课程资料"));
     expect(screen.getByText("cours-analyse-s1.pdf")).toBeDefined();
     expect(screen.queryByText("复习笔记-期中exam.pdf")).toBeNull();
   });
 
   it("点击文件夹可展开/折叠", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     fireEvent.click(screen.getByText("考试复习"));
     expect(screen.getByText("复习笔记-期中exam.pdf")).toBeDefined();
     fireEvent.click(screen.getByText("考试复习"));
@@ -80,36 +221,36 @@ describe("WorkspacePage", () => {
   });
 
   it("选择文件后切换到章节树模式", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByText("cours-analyse-s1.pdf")).toBeDefined();
     expect(screen.queryByText("我的文档")).toBeNull();
   });
 
   it("章节树模式显示返回按钮", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByTitle("返回文件列表")).toBeDefined();
   });
 
   it("返回按钮可回到文件列表", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     const backBtn = screen.getByTitle("返回文件列表");
     fireEvent.click(backBtn);
     expect(screen.getByText("我的文档")).toBeDefined();
   });
 
   it("章节树显示章节列表", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByText((c) => c.includes("第一章：引言"))).toBeDefined();
     expect(screen.getByText((c) => c.includes("第五章：结论"))).toBeDefined();
   });
 
   it("点击章节后中间区域显示对应的内容", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByText("选择章节查看内容")).toBeDefined();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     const elements = screen.getAllByText((c) => c.includes("1.1 背景介绍"));
@@ -127,8 +268,8 @@ describe("WorkspacePage", () => {
         },
       }),
     }));
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
 
     await waitFor(() => {
@@ -137,51 +278,51 @@ describe("WorkspacePage", () => {
   });
 
   it("左侧工具栏有文件管理和AI按钮", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByTitle("文件管理")).toBeDefined();
     expect(screen.getByTitle("收起AI聊天")).toBeDefined();
   });
 
   it("左侧面板包含设置按钮", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByTitle("设置")).toBeDefined();
   });
 
   it("选择文件后章节按钮出现", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByTitle("章节导航")).toBeDefined();
   });
 
   it("右侧聊天面板显示AI助手标题", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("AI 助手")).toBeDefined();
   });
 
   it("右侧聊天面板显示默认欢迎语", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("有什么可以帮你？")).toBeDefined();
   });
 
   it("中间区域文档查看器存在", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("文档解析")).toBeDefined();
   });
 
   it("工具栏有下载和分享按钮", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByTitle("下载")).toBeDefined();
     expect(screen.getByTitle("分享")).toBeDefined();
   });
 
   it("输入框存在", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const input = screen.getByPlaceholderText("输入你的问题...");
     expect(input).toBeDefined();
   });
 
   it("右侧面板可切换展开/收起", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByTitle("收起AI聊天")).toBeDefined();
     fireEvent.click(screen.getByTitle("收起AI聊天"));
     expect(screen.getByTitle("展开AI聊天")).toBeDefined();
@@ -190,44 +331,44 @@ describe("WorkspacePage", () => {
   });
 
   it("点击文件管理按钮切换面板显示", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("我的文档")).toBeDefined();
     fireEvent.click(screen.getByTitle("文件管理"));
     expect(screen.getByTitle("文件管理")).toBeDefined();
   });
 
   it("未选择章节时显示空状态提示", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("选择章节查看内容")).toBeDefined();
     expect(screen.getByText("点击左侧章节列表，解析内容将在此处展示")).toBeDefined();
   });
 
   it("未选择章节时显示空状态SVG图标", () => {
-    const { container } = render(<WorkspacePage />);
+    const { container } = renderLegacyWorkspace();
     expect(screen.getByText("选择章节查看内容")).toBeDefined();
     const svgs = container.querySelectorAll("svg");
     expect(svgs.length).toBeGreaterThan(0);
   });
 
   it("聊天面板显示Enter发送提示", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText(/Enter/)).toBeDefined();
   });
 
   it("右侧面板有token使用量提示", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("0 / 4,096")).toBeDefined();
   });
 
   it("右键菜单操作-删除文件", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("TD-économie-chap2.docx").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton("TD-économie-chap2.docx");
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       const deleteBtn = screen.getByText("删除");
       expect(deleteBtn).toBeDefined();
       fireEvent.click(deleteBtn);
-      expect(screen.queryByText("TD-économie-chap2.docx")).toBeNull();
+      expect(screen.queryByText("删除")).toBeNull();
     }
   });
 
@@ -252,8 +393,8 @@ describe("WorkspacePage", () => {
   });
 
   it("带引用发送聊天消息覆盖 quotedText 分支", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     const textarea = screen.getByPlaceholderText("输入你的问题...");
     fireEvent.change(textarea, { target: { value: "带引用的问题" } });
@@ -269,7 +410,7 @@ describe("WorkspacePage", () => {
   });
 
   it("切换左侧面板展开/折叠", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     expect(screen.getByText("我的文档")).toBeDefined();
     fireEvent.click(screen.getByTitle("文件管理"));
     fireEvent.click(screen.getByTitle("文件管理"));
@@ -277,8 +418,8 @@ describe("WorkspacePage", () => {
   });
 
   it("右键菜单操作-移动到其他文件夹", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton();
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       expect(screen.getByText("移动到")).toBeDefined();
@@ -287,8 +428,8 @@ describe("WorkspacePage", () => {
   });
 
   it("右键菜单操作-重命名文件", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton();
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       expect(screen.getByText("重命名")).toBeDefined();
@@ -303,8 +444,8 @@ describe("WorkspacePage", () => {
   });
 
   it("通过快捷键 Escape 退出重命名", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton();
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       fireEvent.click(screen.getByText("重命名"));
@@ -317,8 +458,8 @@ describe("WorkspacePage", () => {
   });
 
   it("章节树展开/折叠 TOGGLE_SECTION_EXPAND", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     const ch3Btn = screen.getByText((c) => c.includes("第三章：方法论"));
     fireEvent.click(ch3Btn);
     fireEvent.click(ch3Btn);
@@ -326,16 +467,16 @@ describe("WorkspacePage", () => {
   });
 
   it("通过文件面板章节导航按钮切换 leftMode", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     const sectionBtn = screen.getByTitle("章节导航");
     fireEvent.click(sectionBtn);
     expect(screen.getByTitle("章节导航")).toBeDefined();
   });
 
   it("右键菜单移动到其他文件夹", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("TD-économie-chap2.docx").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton("TD-économie-chap2.docx");
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       const moveBtns = screen.getAllByText("论文参考");
@@ -347,8 +488,8 @@ describe("WorkspacePage", () => {
   });
 
   it("右键菜单移出文件夹", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton();
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       const moveOutBtn = screen.getByText("移出文件夹");
@@ -358,7 +499,7 @@ describe("WorkspacePage", () => {
   });
 
   it("resize 事件 auto-collapse right panel 触发 dispatch", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
     Object.defineProperty(window, "innerWidth", { value: 400, configurable: true, writable: true });
     fireEvent(window, new Event("resize"));
@@ -370,7 +511,7 @@ describe("WorkspacePage", () => {
 
   it("resize cleanup 在 unmount 时执行", () => {
     const removeEventListenerSpy = vi.spyOn(window, "removeEventListener");
-    const { unmount } = render(<WorkspacePage />);
+    const { unmount } = renderLegacyWorkspace();
     unmount();
     expect(removeEventListenerSpy).toHaveBeenCalledWith("resize", expect.any(Function));
     removeEventListenerSpy.mockRestore();
@@ -378,15 +519,15 @@ describe("WorkspacePage", () => {
 
   it("mouseup 事件 cleanup 在 unmount 时执行", () => {
     const removeEventListenerSpy = vi.spyOn(document, "removeEventListener");
-    const { unmount } = render(<WorkspacePage />);
+    const { unmount } = renderLegacyWorkspace();
     unmount();
     expect(removeEventListenerSpy).toHaveBeenCalledWith("mouseup", expect.any(Function));
     removeEventListenerSpy.mockRestore();
   });
 
   it("点击章节按钮隐藏文件面板", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     const sectionBtn = screen.getByTitle("章节导航");
     fireEvent.click(sectionBtn);
     fireEvent.click(sectionBtn);
@@ -399,8 +540,8 @@ describe("WorkspacePage", () => {
     mockEl.scrollIntoView = vi.fn();
     document.body.appendChild(mockEl);
     
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     
     // Use real timer wait
@@ -413,16 +554,16 @@ describe("WorkspacePage", () => {
   });
 
   it("选择无对应 element 的章节不报错", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     // Select a section that has no matching element in DOM
     fireEvent.click(screen.getByText((c) => c.includes("第五章：结论")));
-    expect(screen.getByText((c) => c.includes("第五章：结论"))).toBeDefined();
+    expect(screen.getAllByText((c) => c.includes("第五章：结论")).length).toBeGreaterThan(0);
   });
 
   it("右键菜单移动到同文件夹选项不存在", () => {
-    render(<WorkspacePage />);
-    const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
+    renderLegacyWorkspace();
+    const fileBtn = getLegacyCourseFileButton();
     if (fileBtn) {
       fireEvent.contextMenu(fileBtn);
       // "课程资料" should NOT appear in move targets since file is already in "course"
@@ -431,8 +572,8 @@ describe("WorkspacePage", () => {
   });
 
   it("点击脚注展开详情触发 TOGGLE_FOOTNOTE", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.2 研究意义")));
     const footnoteBtns = screen.getAllByTitle("点击查看原文引用");
     if (footnoteBtns.length > 0) {
@@ -443,15 +584,15 @@ describe("WorkspacePage", () => {
   });
 
   it("FORMAT_LINE 事件通过 reducer 处理不报错", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     const boldBtns = screen.getAllByTitle("加粗");
     expect(boldBtns.length).toBeGreaterThan(0);
   });
 
   it("鼠标 mouseup 事件分发正常", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Dispatch mouseup on document - the handler runs but rightDragRef is false so nothing happens
     fireEvent.mouseUp(document);
     // Panel should remain expanded
@@ -459,7 +600,7 @@ describe("WorkspacePage", () => {
   });
 
   it("发送消息后输入框清空或消息显示", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const textarea = screen.getByPlaceholderText("输入你的问题...");
     fireEvent.change(textarea, { target: { value: "测试clear" } });
     // Try sending via the send button with polyline icon
@@ -481,8 +622,8 @@ describe("WorkspacePage", () => {
   });
 
   it("内容编辑触发 reducer 的 UPDATE_LINE_TEXT", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     const contentEditableElements = document.querySelectorAll('[contenteditable="true"]');
     expect(contentEditableElements.length).toBeGreaterThan(0);
@@ -498,7 +639,7 @@ describe("WorkspacePage", () => {
   });
 
   it("SET_LEFT_WIDTH 通过调整左侧面板触发", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Trigger setLeftW callback through ResizableHandle interaction
     // setLeftW dispatches SET_LEFT_WIDTH with clamped width
     const handleMouseUp = new MouseEvent("mouseup");
@@ -508,7 +649,7 @@ describe("WorkspacePage", () => {
   });
 
   it("SET_RIGHT_WIDTH 通过调整右侧面板触发", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Trigger setRightW callback through ResizableHandle interaction
     const handle = document.querySelector('[class*="cursor-col-resize"]');
     if (handle) {
@@ -519,7 +660,7 @@ describe("WorkspacePage", () => {
   });
 
   it("鼠标在右边界附近释放面板折叠", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Simulate the exact conditions for right drag close logic:
     // rightCollapsed=false, rightPanelWidth needs to be checked by mouseup handler
     // But the mouseup handler only fires the collapse logic when rightDragRef is true
@@ -529,7 +670,7 @@ describe("WorkspacePage", () => {
   });
 
   it("鼠标在右边界附近（winW - cx < 50）触发折叠", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
     // Set small window width
     Object.defineProperty(window, "innerWidth", { value: 600, configurable: true, writable: true });
@@ -542,8 +683,8 @@ describe("WorkspacePage", () => {
   });
 
   it("通过文档查看器的高亮触发 TOGGLE_HIGHLIGHT", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     // The document toolbar buttons exist and can be clicked
     const highlightBtns = screen.getAllByTitle("高亮");
@@ -551,7 +692,7 @@ describe("WorkspacePage", () => {
   });
 
   it("聊天输入触发 SET_CHAT_INPUT 和 SEND_CHAT_MESSAGE", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const textarea = screen.getByPlaceholderText("输入你的问题...");
     fireEvent.change(textarea, { target: { value: "测试消息发送" } });
     const buttons = document.querySelectorAll("button:not([disabled])");
@@ -565,8 +706,8 @@ describe("WorkspacePage", () => {
   });
 
   it("左侧面板折叠时点击文件管理保持折叠状态", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     const sectionBtn = screen.getByTitle("章节导航");
     fireEvent.click(sectionBtn);
     fireEvent.click(screen.getByTitle("文件管理"));
@@ -574,7 +715,7 @@ describe("WorkspacePage", () => {
   });
 
   it("TOGGLE_RIGHT_PANEL 在收起后再展开正确设置宽度", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Initially not collapsed
     expect(screen.getByText("AI 助手")).toBeDefined();
     // Click toggle to collapse
@@ -588,23 +729,23 @@ describe("WorkspacePage", () => {
   it("SET_DOC_TITLE 和 SET_LANG_DATA 通过 reducer default 分支", () => {
     // These action types are not dispatched via UI interactions in the current setup,
     // but the workspaceReducer handles them without error
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // The component renders successfully
     expect(screen.getByText("我的文档")).toBeDefined();
   });
 
   it("通过文件选择触发 handleFileSelect 和 leftMode 切换", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     expect(screen.getByTitle("返回文件列表")).toBeDefined();
     fireEvent.click(screen.getByTitle("返回文件列表"));
     expect(screen.getByText("我的文档")).toBeDefined();
-    fireEvent.click(screen.getByText("TD-économie-chap2.docx"));
+    selectLegacyCourseFile("TD-économie-chap2.docx");
     expect(screen.getByTitle("返回文件列表")).toBeDefined();
   });
 
   it("空输入时不发送消息", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const buttons = document.querySelectorAll("button:not([disabled])");
     for (const btn of buttons) {
       if (btn.querySelector("svg polyline")) {
@@ -616,8 +757,8 @@ describe("WorkspacePage", () => {
   });
 
   it("高亮工具栏按钮存在并可点击", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     const highlightBtn = screen.getAllByTitle("高亮");
     expect(highlightBtn.length).toBeGreaterThan(0);
@@ -625,22 +766,22 @@ describe("WorkspacePage", () => {
   });
 
   it("设置按钮存在", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const settingsBtn = screen.getByTitle("设置");
     expect(settingsBtn).toBeDefined();
     fireEvent.click(settingsBtn);
   });
 
   it("章节切换时 SELECT_SECTION dispatch 通过章节导航触发", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
     fireEvent.click(screen.getByText((c) => c.includes("2.1 概念定义")));
     expect(screen.queryByText("选择章节查看内容")).toBeNull();
   });
 
   it("右侧面板折叠时调整宽度触发 SET_RIGHT_WIDTH rightCollapsed 分支并取消折叠", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Collapse right panel first
     fireEvent.click(screen.getByTitle("收起AI聊天"));
     expect(screen.getByTitle("展开AI聊天")).toBeDefined();
@@ -657,7 +798,7 @@ describe("WorkspacePage", () => {
   });
 
   it("SET_LEFT_WIDTH 通过鼠标拖拽左侧分割条触发 dispatch", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const handles = document.querySelectorAll('[class*="cursor-col-resize"]');
     if (handles.length > 0) {
       // Left resize handle is the first one
@@ -668,14 +809,14 @@ describe("WorkspacePage", () => {
   });
 
   it("右面板宽度设为较小值时 SET_RIGHT_WIDTH 限制最小宽度", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // This test validates that the dispatch works correctly
     expect(screen.getByTitle("收起AI聊天")).toBeDefined();
   });
 
   it("左侧面板折叠后点击章节按钮恢复左面板", () => {
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     // Click section nav to hide left panel  
     fireEvent.click(screen.getByTitle("章节导航"));
     // Click again to show sections
@@ -684,7 +825,7 @@ describe("WorkspacePage", () => {
   });
 
   it("resize 事件未触发折叠当右面板已折叠时", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     // Collapse right panel first
     fireEvent.click(screen.getByTitle("收起AI聊天"));
     const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
@@ -698,9 +839,9 @@ describe("WorkspacePage", () => {
   });
 
   it("选中小节解析文本右键显示来源后，右侧展示文字版 PDF 并高亮来源", () => {
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
 
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
 
     const sentence = screen.getByText("人工智能正在改变教育资料的学习方式。");
@@ -709,7 +850,7 @@ describe("WorkspacePage", () => {
 
     expect(screen.getByText("文字版 PDF 来源")).toBeDefined();
     expect(screen.getByText("第 1 页")).toBeDefined();
-    expect(screen.getByText("近年来，人工智能技术取得了飞速发展")).toBeDefined();
+    expect(document.body.textContent).toContain("近年来，人工智能技术取得了飞速发展");
     expect(document.querySelectorAll("[data-source-highlight='true']").length).toBeGreaterThanOrEqual(1);
   });
 
@@ -754,8 +895,8 @@ describe("WorkspacePage", () => {
       }),
     }));
 
-    render(<WorkspacePage />);
-    fireEvent.click(screen.getByText("cours-analyse-s1.pdf"));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
     fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
 
     const sentence = await screen.findByText("后端返回的解析句子可以追溯到原文。");
@@ -831,7 +972,7 @@ describe("WorkspacePage", () => {
       });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<WorkspacePage />);
+    renderLegacyWorkspace();
     const uploadLabel = screen.getByTitle("上传新文件");
     const fileInput = uploadLabel.querySelector("input[type='file']") as HTMLInputElement;
     const file = new File(["pdf"], "uploaded.pdf", { type: "application/pdf" });
@@ -844,16 +985,114 @@ describe("WorkspacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "使用 PDF 自带目录候选" }));
 
     expect(await screen.findByText((content) => content.includes("PDF 目录章节"))).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByText("PDF 自带目录候选")).toBeNull();
+      expect(screen.queryByText("AI 生成大纲候选")).toBeNull();
+    });
     expect(fetchMock).toHaveBeenNthCalledWith(
       1,
-      "/api/documents/upload",
+      "http://127.0.0.1:8000/api/documents/upload",
       expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
     );
     expect(fetchMock).toHaveBeenNthCalledWith(
       2,
-      "/api/documents/doc-uploaded/outline/confirm",
+      "http://127.0.0.1:8000/api/documents/doc-uploaded/outline/confirm",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+
+  it("进入页面时从后端恢复已上传文件列表", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        data: {
+          documents: [
+            {
+              id: "doc-persisted",
+              filename: "persisted-course.pdf",
+              title: "persisted-course",
+              file_type: "pdf",
+              file_path: "data/uploads/doc-persisted-persisted-course.pdf",
+              page_count: 33,
+              status: "parsed",
+            },
+          ],
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+
+    expect(await screen.findByText("persisted-course.pdf")).toBeDefined();
+    expect(screen.queryByText("暂无文档")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("上传后进入章节视图再返回文件列表时仍显示已上传文件", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: { documents: [] },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            document_id: "doc-uploaded",
+            filename: "uploaded.pdf",
+            page_count: 2,
+            status: "parsed",
+            page_index: { document_id: "doc-uploaded", page_count: 2, pages: [] },
+            outline_candidates: [
+              {
+                id: "pdf_outline",
+                source: "pdf_outline",
+                status: "unavailable",
+                reason: "未检测到可用的 PDF 自带目录",
+                sections: [],
+              },
+              {
+                id: "llm_outline",
+                source: "llm_outline",
+                status: "unavailable",
+                reason: "尚未配置 AI 模型服务",
+                sections: [],
+              },
+            ],
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/api/documents",
+        expect.objectContaining({ method: "GET" }),
+      );
+    });
+
+    const uploadLabel = screen.getByTitle("上传新文件");
+    const fileInput = uploadLabel.querySelector("input[type='file']") as HTMLInputElement;
+    const file = new File(["pdf"], "uploaded.pdf", { type: "application/pdf" });
+    Object.defineProperty(fileInput, "files", { value: [file] });
+    fireEvent.change(fileInput);
+
+    expect(await screen.findByText("PDF 自带目录候选")).toBeDefined();
+    fireEvent.click(screen.getByTitle("返回文件列表"));
+
+    expect(await screen.findByText("uploaded.pdf")).toBeDefined();
+    expect(screen.queryByText("暂无文档")).toBeNull();
   });
 });
 

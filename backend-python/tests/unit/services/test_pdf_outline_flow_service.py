@@ -92,6 +92,36 @@ class FakeChatProvider:
         )
 
 
+class FakeNestedChatProvider:
+    async def chat_completion(self, **_kwargs):
+        return ChatResult(
+            content="""
+            {
+              "sections": [
+                {
+                  "temp_id": "ai-1",
+                  "title": "一级章节",
+                  "level": 1,
+                  "parent_temp_id": null,
+                  "start_page": 1,
+                  "end_page": 2,
+                  "order_index": 0
+                },
+                {
+                  "temp_id": "ai-1-1",
+                  "title": "不应展示的子小节",
+                  "level": 2,
+                  "parent_temp_id": "ai-1",
+                  "start_page": 1,
+                  "end_page": 1,
+                  "order_index": 1
+                }
+              ]
+            }
+            """
+        )
+
+
 def test_outline_candidates_share_page_index_and_report_unavailable_provider():
     units = [
         _page(unit_id="unit-1", page_number=1, text="第一页"),
@@ -142,6 +172,30 @@ async def test_llm_outline_candidate_is_validated_against_page_index():
     assert candidate["sections"][0]["title"] == "AI 生成章节"
     assert candidate["sections"][0]["start_page"] == 1
     assert candidate["sections"][0]["end_page"] == 2
+
+
+@pytest.mark.asyncio
+async def test_llm_outline_candidate_keeps_only_top_level_sections():
+    units = [
+        _page(unit_id="unit-1", page_number=1, text="第一页"),
+        _page(unit_id="unit-2", page_number=2, text="第二页"),
+    ]
+    page_index = PageIndexBuilder().build_from_document_units(
+        document_id="doc-1",
+        document_units=units,
+    )
+
+    candidate = await OutlineCandidateService().build_llm_candidate(
+        document_id="doc-1",
+        page_index=page_index,
+        chat_provider=FakeNestedChatProvider(),
+    )
+
+    assert candidate["source"] == "llm_outline"
+    assert candidate["status"] == "available"
+    assert [section["title"] for section in candidate["sections"]] == ["一级章节"]
+    assert all(section["level"] == 1 for section in candidate["sections"])
+    assert all(section["parent_temp_id"] is None for section in candidate["sections"])
 
 
 def test_confirm_outline_creates_idempotent_sections_and_traceable_chunks():

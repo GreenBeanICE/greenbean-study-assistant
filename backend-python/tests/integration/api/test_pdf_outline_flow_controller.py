@@ -1,11 +1,12 @@
 import json
+from pathlib import Path
 import re
 import sqlite3
 
 from fastapi.testclient import TestClient
 import pytest
 
-from app.api.document_controller import get_db_session
+from app.api.document_controller import get_db_session, get_uploads_dir
 from app.db.init_db import initialize_database, load_sqlite_vec_extension
 from app.db.orm import create_database_engine, create_session_factory
 from app.main import app
@@ -20,6 +21,16 @@ from app.repositories.section_repository import SectionRepository
 
 def load_test_sqlite_vec(connection: sqlite3.Connection) -> None:
     connection.create_function("vec_version", 0, lambda: "test-sqlite-vec")
+
+
+def override_uploads_dir(tmp_path):
+    return lambda: tmp_path / "uploads"
+
+
+def apply_test_overrides(tmp_path, override_db_session) -> None:
+    app.dependency_overrides.clear()
+    app.dependency_overrides[get_db_session] = override_db_session
+    app.dependency_overrides[get_uploads_dir] = override_uploads_dir(tmp_path)
 
 
 def test_upload_pdf_persists_units_and_returns_outline_candidates(
@@ -45,8 +56,7 @@ def test_upload_pdf_persists_units_and_returns_outline_candidates(
         finally:
             session.close()
 
-    app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = override_db_session
+    apply_test_overrides(tmp_path, override_db_session)
 
     try:
         client = TestClient(app)
@@ -91,6 +101,72 @@ def test_upload_pdf_persists_units_and_returns_outline_candidates(
         engine.dispose()
 
 
+def test_upload_pdf_saves_original_file_and_list_endpoint_restores_document(
+    tmp_path,
+    text_two_pages_pdf_bytes,
+):
+    database_path = tmp_path / "upload-list-flow.sqlite3"
+    initialize_database(
+        database_path=database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+    engine = create_database_engine(
+        database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+    )
+    session_factory = create_session_factory(engine)
+
+    def override_db_session():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    apply_test_overrides(tmp_path, override_db_session)
+
+    try:
+        client = TestClient(app)
+        response = client.post(
+            "/api/documents/upload",
+            files={
+                "file": (
+                    "persisted-course.pdf",
+                    text_two_pages_pdf_bytes,
+                    "application/pdf",
+                )
+            },
+        )
+
+        assert response.status_code == 200
+        payload = response.json()["data"]
+        file_path = payload["document_record"]["file_path"]
+        assert file_path.startswith("data/uploads/")
+        assert file_path.endswith(".pdf")
+        saved_path = tmp_path / "uploads" / Path(file_path).name
+        assert saved_path.is_file()
+        assert saved_path.read_bytes() == text_two_pages_pdf_bytes
+
+        list_response = client.get("/api/documents")
+        assert list_response.status_code == 200
+        documents = list_response.json()["data"]["documents"]
+        assert documents == [
+            {
+                "id": payload["document_id"],
+                "filename": "persisted-course.pdf",
+                "title": "persisted-course",
+                "file_type": "pdf",
+                "file_path": file_path,
+                "page_count": 2,
+                "status": "parsed",
+            }
+        ]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
 def test_confirm_outline_endpoint_creates_formal_sections(
     tmp_path,
     text_two_pages_pdf_bytes,
@@ -114,8 +190,7 @@ def test_confirm_outline_endpoint_creates_formal_sections(
         finally:
             session.close()
 
-    app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = override_db_session
+    apply_test_overrides(tmp_path, override_db_session)
 
     try:
         client = TestClient(app)
@@ -211,8 +286,7 @@ def test_confirm_outline_indexes_chunks_with_fake_embedding_provider(
         finally:
             session.close()
 
-    app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = override_db_session
+    apply_test_overrides(tmp_path, override_db_session)
     EmbeddingProviderRegistry.activate(FakeEmbeddingProvider())
 
     try:
@@ -331,9 +405,8 @@ def test_confirmed_pdf_section_can_be_analyzed_with_traceable_citations(
         finally:
             session.close()
 
-    app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = override_db_session
-    monkeypatch.setattr(ProviderRegistry, "get_active", lambda: FakeChatProvider())
+    apply_test_overrides(tmp_path, override_db_session)
+    monkeypatch.setattr(ProviderRegistry, "get_active", lambda role: FakeChatProvider())
 
     try:
         client = TestClient(app)
@@ -469,10 +542,9 @@ def test_confirmed_pdf_chunks_are_searchable_through_sqlite_vec_rag(
         finally:
             session.close()
 
-    app.dependency_overrides.clear()
-    app.dependency_overrides[get_db_session] = override_db_session
+    apply_test_overrides(tmp_path, override_db_session)
     EmbeddingProviderRegistry.activate(FakeEmbeddingProvider())
-    monkeypatch.setattr(ProviderRegistry, "get_active", lambda: FakeChatProvider())
+    monkeypatch.setattr(ProviderRegistry, "get_active", lambda role: FakeChatProvider())
 
     try:
         client = TestClient(app)

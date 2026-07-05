@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:backend": "node scripts/dev-with-backend.cjs --backend-only",
+    "dev:app": "node scripts/dev-with-backend.cjs",
     "build": "tsc && vite build",
     "test": "vitest",
     "test:frontend": "vitest run",

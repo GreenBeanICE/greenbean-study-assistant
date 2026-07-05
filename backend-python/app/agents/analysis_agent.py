@@ -2,6 +2,7 @@
 from typing import Any, Dict
 
 from app.prompts.analysis_prompts import ANALYSIS_SYSTEM_PROMPT, ANALYSIS_USER_PROMPT_TPL
+from app.providers.llm_provider_secrets import LLMProviderRole
 from app.providers.registry import ProviderRegistry
 from app.rag.context_builder import SectionContext
 from app.rag.retriever import ChunkSearchResult
@@ -106,7 +107,7 @@ Retrieved context:
 class AnalysisAgent:
     async def generate_analysis(self, document_context: str) -> Dict[str, Any]:
         try:
-            provider = ProviderRegistry.get_active()
+            provider = ProviderRegistry.get_active(LLMProviderRole.SECTION_ANALYSIS)
             response = await provider.chat_completion(
                 messages=[
                     {"role": "system", "content": ANALYSIS_SYSTEM_PROMPT},
@@ -151,7 +152,7 @@ class AnalysisAgent:
         )
         raw_content = ""
         try:
-            provider = ProviderRegistry.get_active()
+            provider = ProviderRegistry.get_active(LLMProviderRole.SECTION_ANALYSIS)
             response = await provider.chat_completion(
                 messages=[
                     {"role": "system", "content": SECTION_ANALYSIS_SYSTEM_PROMPT},
@@ -198,7 +199,7 @@ class AnalysisAgent:
         )
         raw_content = ""
         try:
-            provider = ProviderRegistry.get_active()
+            provider = ProviderRegistry.get_active(LLMProviderRole.CHAT)
             response = await provider.chat_completion(
                 messages=[
                     {"role": "system", "content": AGENTIC_SEARCH_SYSTEM_PROMPT},

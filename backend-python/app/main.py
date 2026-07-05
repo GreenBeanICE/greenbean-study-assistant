@@ -3,14 +3,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import analysis_controller, document_controller
-from app.db.connection import get_runtime_session_factory, initialize_runtime_database
+from app.db.connection import initialize_runtime_database
 from app.providers.base import ProviderConfigurationError
+from app.providers.configure_llm_providers import configure_active_llm_providers
 from app.providers.embedding_registry import EmbeddingProviderRegistry
 from app.providers.embedding_setup import initialize_embedding_provider
 from app.providers.registry import ProviderRegistry
-from app.services.provider_service import activate_persisted_provider
 
 
 @asynccontextmanager
@@ -24,13 +25,16 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
     fastapi_app.state.embedding_available = setup_result.available
     fastapi_app.state.embedding_error = setup_result.error
     try:
-        chat_config = activate_persisted_provider(get_runtime_session_factory())
-        fastapi_app.state.chat_provider_available = chat_config is not None
-        fastapi_app.state.chat_provider_error = None
+        llm_configs = configure_active_llm_providers()
+        fastapi_app.state.llm_provider_available = True
+        fastapi_app.state.llm_provider_roles = {
+            role.value: config.name for role, config in llm_configs.items()
+        }
+        fastapi_app.state.llm_provider_error = None
     except (ProviderConfigurationError, ValueError):
         ProviderRegistry.clear()
-        fastapi_app.state.chat_provider_available = False
-        fastapi_app.state.chat_provider_error = "AI Provider 配置不可用"
+        fastapi_app.state.llm_provider_available = False
+        fastapi_app.state.llm_provider_error = "AI Provider 配置不可用"
     try:
         yield
     finally:
@@ -39,6 +43,14 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Greenbean Study Assistant API", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"^(http://(localhost|127\.0\.0\.1)(:\d+)?|https?://tauri\.localhost|tauri://localhost)$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 # 注册文档上传解析的路由
 app.include_router(document_controller.router, prefix="/api")

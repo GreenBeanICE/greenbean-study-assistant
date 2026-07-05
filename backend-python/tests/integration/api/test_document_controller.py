@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch, AsyncMock
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from io import BytesIO
+from pathlib import Path
 
 from app.main import app
 from app.api.document_controller import get_ingest_service
@@ -125,7 +126,11 @@ class TestDocumentUpload:
             mock_file.read = AsyncMock(return_value=b"content")
             
             with pytest.raises(HTTPException) as exc_info:
-                await upload_document(file=mock_file, ingest_service=self.mock_service)
+                await upload_document(
+                    file=mock_file,
+                    ingest_service=self.mock_service,
+                    uploads_dir=Path("unused"),
+                )
             
             assert exc_info.value.status_code == 400
             assert "文件名不能为空" in exc_info.value.detail

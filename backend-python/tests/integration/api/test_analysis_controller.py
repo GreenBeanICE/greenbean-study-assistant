@@ -374,7 +374,7 @@ def test_analyze_section_ch1_1_returns_200_with_fake_provider(
                 """
             )
 
-    monkeypatch.setattr(ProviderRegistry, "get_active", lambda: FakeProvider())
+    monkeypatch.setattr(ProviderRegistry, "get_active", lambda role: FakeProvider())
     app.dependency_overrides.clear()
     app.dependency_overrides[get_db_session] = override_db_session
 

@@ -9,112 +9,26 @@ import ResizableHandle from "../components/shared/ResizableHandle";
 import { analyzeSection, SectionAnalysisApiError } from "../api/analysisApi";
 import {
   confirmOutlineCandidate,
+  listDocuments,
   uploadDocument,
   type OutlineCandidate,
+  type PersistedDocument,
   type UploadedDocument,
 } from "../../document/api/documentApi";
 import type { WorkspaceState, WorkspaceAction, WorkspacePageProps, TextFormatAction } from "../type";
 import type { SectionNode, ContentBlock, ContentLine, FootnoteReference, SourceCitation, SourcePage } from "../../../types/section";
 import type { ChatMessage } from "../../../types/chat";
-import type { FileItem, FileType } from "../components/left/FileManager";
+import type { FileItem, FileType, Folder } from "../components/left/FileManager";
 
-function getLocalizedSections(): SectionNode[] {
-  return [
-    { id: "ch1", title: "第一章：引言", index: "1", expanded: true, children: [
-      { id: "ch1-1", title: "背景介绍", index: "1.1" },
-      { id: "ch1-2", title: "研究意义", index: "1.2" },
-      { id: "ch1-3", title: "论文结构", index: "1.3" },
-    ]},
-    { id: "ch2", title: "第二章：理论基础", index: "2", expanded: true, children: [
-      { id: "ch2-1", title: "概念定义", index: "2.1" },
-      { id: "ch2-2", title: "相关研究", index: "2.2" },
-    ]},
-    { id: "ch3", title: "第三章：方法论", index: "3", expanded: false, children: [
-      { id: "ch3-1", title: "数据采集", index: "3.1" },
-      { id: "ch3-2", title: "分析方法", index: "3.2" },
-      { id: "ch3-3", title: "验证方案", index: "3.3" },
-    ]},
-    { id: "ch4", title: "第四章：实验与结果", index: "4" },
-    { id: "ch5", title: "第五章：结论", index: "5" },
-  ];
-}
-
-function getLocalizedContent(): ContentBlock[] {
-  const sourceCitation: SourceCitation = {
-    id: "c-ai-growth",
-    page: 1,
-    documentUnitId: "unit-page-1",
-    chunkId: "chunk-page-1",
-    sourceText: "近年来，人工智能技术取得了飞速发展",
-    startChar: 0,
-    endChar: 17,
-  };
-  return [
-    { id: "block-ch1-1", sectionId: "ch1-1", title: "1.1 背景介绍", contentType: "text",
-      lines: [
-        { id: "s1", text: "人工智能正在改变教育资料的学习方式。", type: "paragraph", citations: [sourceCitation] },
-        { id: "s2", text: "在法中国留学生需要同时处理专业概念、外语表述和中文理解。", type: "paragraph", citations: [
-          {
-            id: "c-student-need",
-            page: 1,
-            documentUnitId: "unit-page-1",
-            chunkId: "chunk-page-2",
-            sourceText: "在法中国留学生面临的语言与学习障碍",
-            startChar: 31,
-            endChar: 48,
-          },
-        ] },
-        { id: "s3", text: "因此，小节解析需要把解释和原文证据一起展示。", type: "paragraph", citations: [
-          {
-            id: "c-existing-tools",
-            page: 1,
-            documentUnitId: "unit-page-1",
-            chunkId: "chunk-page-3",
-            sourceText: "现有工具与解决方案的不足",
-            startChar: 49,
-            endChar: 61,
-          },
-        ] },
-      ]},
-    { id: "block-table-1", sectionId: "ch2-1", title: "表1：主流AI教育平台对比", contentType: "table",
-      tableData: { headers: ["平台名称", "语言支持", "AI 功能", "定价"],
-        rows: [
-          { id: "tr1", cells: ["Coursera", "多语言", "课程推荐", "$59/月"] },
-          { id: "tr2", cells: ["Duolingo", "40+语言", "自适应学习", "免费+Premium"] },
-          { id: "tr3", cells: ["GreenBean", "中/法", "深度解析+问答", "免费"] },
-        ]},
-    },
-    { id: "block-image-1", sectionId: "ch2-1", title: "图1：AI教育市场规模预测", contentType: "image", imageUrl: "",
-      imageCaption: "全球AI教育市场将在2025年突破500亿美元（示意图）" },
-    { id: "block-ch1-2", sectionId: "ch1-2", title: "1.2 研究意义", contentType: "text",
-      lines: [
-        { id: "l7", text: "本研究具有重要的理论意义和实践价值。", type: "paragraph" },
-        { id: "l8", text: "从理论层面看，本研究探索了 AI 辅助学习的新范式。", type: "paragraph", footnoteRef: "1" },
-        { id: "l9", text: "从实践层面看，本研究为留学生提供了切实可行的学习工具。", type: "paragraph" },
-      ]},
-    { id: "block-ch2-1", sectionId: "ch2-1", title: "2.1 概念定义", contentType: "text",
-      lines: [
-        { id: "l10", text: "本节定义了研究中使用的核心概念。", type: "paragraph" },
-        { id: "l11", text: "定义 1（智能学习助手）：...", type: "code" },
-        { id: "l12", text: "定义 2（知识图谱）：...", type: "code" },
-      ]},
-  ];
-}
-
-function getLocalizedSourcePages(): SourcePage[] {
-  return [
-    {
-      page: 1,
-      documentUnitId: "unit-page-1",
-      text: "近年来，人工智能技术取得了飞速发展，深刻改变了各行各业的面貌。在法中国留学生面临的语言与学习障碍。现有工具与解决方案的不足。",
-    },
-  ];
-}
-
-const initialFootnotes: FootnoteReference[] = [
-  { id: "fn-1", refNumber: "1", sourceText: "Gartner预测到2025年AI在教育领域创造超过500亿美元的市场价值。", sourceDesc: "第1页，第1段" },
-  { id: "fn-2", refNumber: "2", sourceText: "现有针对在法中国留学生的法语AI辅导产品仍属空白。", sourceDesc: "第1页，第6段" },
-];
+type WorkspacePageInitialDataProps = WorkspacePageProps & {
+  initialFiles?: FileItem[];
+  initialFolders?: Folder[];
+  initialSections?: SectionNode[];
+  initialContentBlocks?: ContentBlock[];
+  initialFootnotes?: FootnoteReference[];
+  initialSourcePages?: SourcePage[];
+  initialDocumentTitle?: string;
+};
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
@@ -265,7 +179,33 @@ function fileTypeFromName(filename: string): FileType {
   return "TXT";
 }
 
-function WorkspacePage(_props: WorkspacePageProps) {
+function fileStatusFromDocumentStatus(status: string): FileItem["status"] {
+  if (status === "parsed") return "parsed";
+  if (status === "parsing") return "parsing";
+  return "pending";
+}
+
+function fileItemFromPersistedDocument(document: PersistedDocument): FileItem {
+  return {
+    id: document.id,
+    name: document.filename,
+    type: fileTypeFromName(document.filename),
+    category: "",
+    size: document.pageCount === null ? "" : `${document.pageCount} 页`,
+    date: "",
+    status: fileStatusFromDocumentStatus(document.status),
+  };
+}
+
+function WorkspacePage({
+  initialFiles,
+  initialFolders,
+  initialSections = [],
+  initialContentBlocks = [],
+  initialFootnotes = [],
+  initialSourcePages = [],
+  initialDocumentTitle = "",
+}: WorkspacePageInitialDataProps) {
   const rightDragRef = useRef(false);
   const rightWidthRef = useRef(302);
   const rightDragClientXRef = useRef(0);
@@ -274,19 +214,42 @@ function WorkspacePage(_props: WorkspacePageProps) {
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>("");
   const [latestUpload, setLatestUpload] = useState<UploadedDocument | null>(null);
+  const [documentFiles, setDocumentFiles] = useState<FileItem[]>(initialFiles ?? []);
 
   const [state, dispatch] = useReducer(workspaceReducer, {
-    sections: getLocalizedSections(), selectedSectionId: null, contentBlocks: getLocalizedContent(),
+    sections: initialSections, selectedSectionId: null, contentBlocks: initialContentBlocks,
     chatMessages: [], chatInput: "", loading: false, footnotes: initialFootnotes,
     expandedFootnoteId: null, currentSelection: null, showSelectionMenu: false,
     selectionMenuPos: null, quotedText: null, rightPanelMode: "chat",
-    sourcePages: getLocalizedSourcePages(), activeSourceCitations: [], tokenUsage: 0,
+    sourcePages: initialSourcePages, activeSourceCitations: [], tokenUsage: 0,
     leftCollapsed: false, rightCollapsed: false,
-    leftPanelWidth: 256, rightPanelWidth: 302, documentTitle: "cours-analyse-s1.pdf",
+    leftPanelWidth: 256, rightPanelWidth: 302, documentTitle: initialDocumentTitle,
     analysisError: null,
   });
 
   rightWidthRef.current = state.rightPanelWidth;
+
+  useEffect(() => {
+    if (initialFiles !== undefined) {
+      setDocumentFiles(initialFiles);
+      return;
+    }
+    let cancelled = false;
+    listDocuments()
+      .then((documents) => {
+        if (!cancelled) {
+          setDocumentFiles(documents.map(fileItemFromPersistedDocument));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDocumentFiles([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialFiles]);
 
   const d = useCallback((s: string) => dispatch({ type: "SELECT_SECTION", sectionId: s } as any), []);
   const togg = useCallback((s: string) => dispatch({ type: "TOGGLE_SECTION_EXPAND", sectionId: s } as any), []);
@@ -377,7 +340,7 @@ function WorkspacePage(_props: WorkspacePageProps) {
     setSelectedFileId(upload.documentId);
     setSelectedFileName(upload.filename);
     setLeftMode("sections");
-    return {
+    const uploadedFile: FileItem = {
       id: upload.documentId,
       name: upload.filename,
       type: fileTypeFromName(upload.filename),
@@ -386,6 +349,11 @@ function WorkspacePage(_props: WorkspacePageProps) {
       date: new Date().toISOString().split("T")[0],
       status: "parsed",
     };
+    setDocumentFiles((currentFiles) => [
+      uploadedFile,
+      ...currentFiles.filter((currentFile) => currentFile.id !== uploadedFile.id),
+    ]);
+    return uploadedFile;
   }, []);
 
   const handleConfirmCandidate = useCallback((candidate: OutlineCandidate) => {
@@ -393,6 +361,7 @@ function WorkspacePage(_props: WorkspacePageProps) {
     confirmOutlineCandidate(latestUpload.documentId, candidate)
       .then((result) => {
         dispatch({ type: "SET_SECTIONS", sections: result.sections } as any);
+        setLatestUpload(null);
       })
       .catch(() => {
         dispatch({ type: "SET_ANALYSIS_ERROR", message: "大纲确认失败" } as any);
@@ -422,7 +391,6 @@ function WorkspacePage(_props: WorkspacePageProps) {
         ) {
           dispatch({ type: "SET_ANALYSIS_ERROR", message: "尚未配置 AI 模型服务" } as any);
         }
-        // 其他错误保留本地 demo 内容。
       });
     setTimeout(() => {
       const el = document.getElementById(`block-${id}`);
@@ -481,7 +449,12 @@ function WorkspacePage(_props: WorkspacePageProps) {
                   {leftMode === "files" && (
                     <motion.div key="files-panel" initial={{ x: -state.leftPanelWidth }} animate={{ x: 0 }} exit={{ x: -state.leftPanelWidth }}
                       transition={{ duration: 0.35, ease: [0.25, 0.1, 0.25, 1] }} className="absolute inset-0 bg-white/70">
-                      <FileManager onFileSelectWithName={handleFileSelect} onUploadFile={handleUploadFile} />
+                      <FileManager
+                        files={documentFiles}
+                        folders={initialFolders}
+                        onFileSelectWithName={handleFileSelect}
+                        onUploadFile={handleUploadFile}
+                      />
                     </motion.div>
                   )}
                   {leftMode === "sections" && selectedFileId && (

@@ -38,6 +38,14 @@ export interface FileManagerProps {
   onUploadFile?: (file: File) => Promise<FileItem | void>;
 }
 
+type UploadStage = "recognizing" | "processing" | "outlining" | "completed";
+
+interface UploadProgressState {
+  fileName: string;
+  fileSize: string;
+  stage: UploadStage;
+}
+
 /* ------------------------------------------------------------------ */
 /*  类型颜色映射                                                       */
 /* ------------------------------------------------------------------ */
@@ -51,29 +59,7 @@ const TYPE_STYLES: Record<FileType, { bg: string; text: string; label: string }>
   MD:  { bg: "#f5f3ff", text: "#7c3aed", label: "MD" },
 };
 
-/* ------------------------------------------------------------------ */
-/*  默认数据                                                           */
-/* ------------------------------------------------------------------ */
-
-const DEFAULT_FOLDERS: Folder[] = [
-  { key: "course", label: "课程资料" },
-  { key: "exam", label: "考试复习" },
-  { key: "thesis", label: "论文参考" },
-];
-
-function getDefaultFiles(lang: string): FileItem[] {
-  const zh = lang === "zh";
-  return [
-    { id: "f1", name: "cours-analyse-s1.pdf", type: "PDF", category: "course", size: "12.4 MB", date: "2025-09-15", status: "parsed" },
-    { id: "f2", name: "TD-économie-chap2.docx", type: "DOC", category: "course", size: "3.2 MB", date: "2025-10-02", status: "parsed" },
-    { id: "f3", name: "cours-droit-commercial.pptx", type: "PPT", category: "course", size: "45.8 MB", date: "2025-10-10", status: "parsing" },
-    { id: "f4", name: "cours-maths-tableau.webp", type: "IMG", category: "course", size: "2.1 MB", date: "2025-10-15", status: "pending" },
-    { id: "f5", name: zh ? "复习笔记-期中exam.pdf" : "révision-exam.pdf", type: "PDF", category: "exam", size: "8.5 MB", date: "2025-11-01", status: "parsed" },
-    { id: "f6", name: zh ? "论文-引言部分.docx" : "mémoire-intro.docx", type: "DOC", category: "thesis", size: "1.8 MB", date: "2025-11-10", status: "parsed" },
-    { id: "f7", name: zh ? "参考文献列表.pdf" : "bibliographie.pdf", type: "PDF", category: "thesis", size: "5.3 MB", date: "2025-11-15", status: "pending" },
-    { id: "f8", name: "TD-statistiques.pptx", type: "PPT", category: "course", size: "28.6 MB", date: "2025-11-20", status: "parsing" },
-  ];
-}
+const DEFAULT_FOLDERS: Folder[] = [];
 
 function uid(): string {
   const array = new Uint32Array(1);
@@ -93,11 +79,11 @@ export default function FileManager({
   onFileSelectWithName,
   onUploadFile,
 }: FileManagerProps) {
-  const [lang, _setLang] = useState("zh");
-
   const [searchQuery, setSearchQuery] = useState("");
-  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(["course"]));
-  const [internalFiles, setInternalFiles] = useState<FileItem[]>(() => getDefaultFiles(lang));
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [internalFiles, setInternalFiles] = useState<FileItem[]>([]);
 
   // 右键菜单状态
   const [contextMenu, setContextMenu] = useState<{ fileId: string; x: number; y: number } | null>(null);
@@ -150,14 +136,48 @@ export default function FileManager({
   const handleUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      const fileSize = `${(file.size / 1024 / 1024).toFixed(1)} MB`;
       if (onUploadFile) {
-        const uploadedFile = await onUploadFile(file);
-        if (uploadedFile) {
-          setInternalFiles((prev) => [uploadedFile, ...prev]);
+        try {
+          setUploadError(null);
+          setUploadProgress({
+            fileName: file.name,
+            fileSize,
+            stage: "recognizing",
+          });
+          window.setTimeout(() => {
+            setUploadProgress((current) => (
+              current?.fileName === file.name && current.stage === "recognizing"
+                ? { ...current, stage: "processing" }
+                : current
+            ));
+          }, 150);
+          window.setTimeout(() => {
+            setUploadProgress((current) => (
+              current?.fileName === file.name && current.stage !== "completed"
+                ? { ...current, stage: "outlining" }
+                : current
+            ));
+          }, 900);
+          const uploadedFile = await onUploadFile(file);
+          if (uploadedFile) {
+            setInternalFiles((prev) => [uploadedFile, ...prev]);
+          }
+          setUploadProgress({
+            fileName: file.name,
+            fileSize,
+            stage: "completed",
+          });
+        } catch (error: unknown) {
+          const message = error instanceof Error ? error.message : "请确认后端服务已启动";
+          setUploadError(`上传失败：${message}`);
+          setUploadProgress(null);
+        } finally {
+          (e.target as HTMLInputElement).value = "";
         }
-        (e.target as HTMLInputElement).value = "";
         return;
       }
+      setUploadError(null);
       const newFile: FileItem = {
         id: uid(),
         name: file.name,
@@ -270,6 +290,47 @@ export default function FileManager({
     );
   };
 
+  const renderUploadProgress = () => {
+    if (!uploadProgress) return null;
+    const stages: Array<{ key: UploadStage; label: string }> = [
+      { key: "recognizing", label: "已识别文件" },
+      { key: "processing", label: "上传并解析文档" },
+      { key: "outlining", label: "生成大纲候选" },
+      { key: "completed", label: "上传完成" },
+    ];
+    const activeIndex = stages.findIndex((stage) => stage.key === uploadProgress.stage);
+    return (
+      <div className="mb-2 rounded-lg border border-blue-100 bg-blue-50/80 px-2.5 py-2">
+        <div className="mb-2 flex items-start gap-2">
+          <div className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-md bg-white text-blue-600">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6" />
+            </svg>
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-semibold text-neutral-700">{uploadProgress.fileName}</p>
+            <p className="text-[10px] text-neutral-500">{uploadProgress.fileSize}</p>
+          </div>
+        </div>
+        <div className="space-y-1">
+          {stages.map((stage, index) => {
+            const isDone = index < activeIndex || uploadProgress.stage === "completed";
+            const isActive = index === activeIndex && uploadProgress.stage !== "completed";
+            return (
+              <div key={stage.key} className="flex items-center gap-2 text-[11px]">
+                <span className={`h-1.5 w-1.5 rounded-full ${isDone ? "bg-blue-600" : isActive ? "bg-blue-500 animate-pulse" : "bg-blue-200"}`} />
+                <span className={isDone || isActive ? "font-medium text-neutral-700" : "text-neutral-400"}>
+                  {stage.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex flex-col h-full">
       {/* 标题 + 上传按钮 */}
@@ -295,10 +356,16 @@ export default function FileManager({
             className="w-full h-7 pl-7 pr-2 rounded-lg bg-black/5 text-[11px] text-neutral-600 placeholder-neutral-400 outline-none border-none focus:ring-1 focus:ring-blue-500/30 transition-all"
           />
         </div>
+        {uploadError && (
+          <p className="mt-2 rounded-md bg-red-50 px-2 py-1 text-[11px] leading-5 text-red-600">
+            {uploadError}
+          </p>
+        )}
       </div>
 
       {/* 文件夹树 */}
       <div className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5 scrollbar-hide" style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}>
+        {renderUploadProgress()}
         {/* 搜索模式 */}
         {isSearching && searchResults && (
           <>
@@ -317,6 +384,14 @@ export default function FileManager({
         {/* 非搜索模式：文件夹树 */}
         {!isSearching && (
           <div className="space-y-0.5">
+            {allFiles.length === 0 && folders.length === 0 && !uploadProgress && (
+              <div className="flex h-full flex-col items-center justify-center px-5 py-10 text-center">
+                <p className="text-xs font-medium text-neutral-600">暂无文档</p>
+                <p className="mt-1 text-[11px] leading-5 text-neutral-400">
+                  上传 PDF 后会在这里显示真实文件
+                </p>
+              </div>
+            )}
             {/* 无所属文件夹的文件（不上传） */}
             {(() => {
               const uncategorized = allFiles.filter((f) => !f.category || f.category === "");
