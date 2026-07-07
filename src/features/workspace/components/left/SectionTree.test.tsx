@@ -97,6 +97,45 @@ describe("SectionTree", () => {
     expect(selectedBtn.closest("button")?.className).toContain("bg-neutral-200");
   });
 
+  it("解析完成的小节左侧显示绿色对勾", () => {
+    render(
+      <SectionTree
+        sections={sampleSections}
+        selectedSectionId={null}
+        sectionAnalysisStatuses={{ "ch1-1": "parsed" }}
+        onSelect={() => {}}
+        onToggle={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText("背景介绍 解析完成")).toBeDefined();
+  });
+
+  it("正在解析的小节左侧显示加载符号", () => {
+    render(
+      <SectionTree
+        sections={sampleSections}
+        selectedSectionId={null}
+        sectionAnalysisStatuses={{ "ch1-2": "parsing" }}
+        onSelect={() => {}}
+        onToggle={() => {}}
+      />,
+    );
+    expect(screen.getByLabelText("研究意义 正在解析")).toBeDefined();
+  });
+
+  it("没有解析状态的小节不显示解析标记", () => {
+    render(
+      <SectionTree
+        sections={sampleSections}
+        selectedSectionId={null}
+        onSelect={() => {}}
+        onToggle={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText("背景介绍 解析完成")).toBeNull();
+    expect(screen.queryByLabelText("背景介绍 正在解析")).toBeNull();
+  });
+
   it("空章节列表显示空状态", () => {
     render(
       <SectionTree

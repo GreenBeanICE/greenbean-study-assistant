@@ -221,6 +221,46 @@ function FootnotePanel({ footnote, onClose }: { footnote: FootnoteReference; onC
   );
 }
 
+function ParsingIndicator({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={compact
+        ? "mb-4 flex items-center gap-2 rounded-lg border border-blue-100 bg-blue-50 px-3 py-2 text-sm text-blue-700"
+        : "inline-flex flex-col items-center pt-16 pl-6 text-center"}
+    >
+      <span className={compact ? "h-3 w-3 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" : "mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-blue-50"}>
+        {!compact && <span className="h-6 w-6 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />}
+      </span>
+      <span className={compact ? "font-medium" : "text-sm font-medium text-neutral-600"}>正在解析小节内容</span>
+      {!compact && <span className="mt-1 text-xs text-neutral-400">解析完成后会在这里展示内容</span>}
+    </div>
+  );
+}
+
+function RegenerateIcon({ spinning = false }: { spinning?: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={spinning ? "animate-spin" : undefined}
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M20 11a8 8 0 0 0-14.7-4.4" />
+      <path d="M5 3v4h4" />
+      <path d="M4 13a8 8 0 0 0 14.7 4.4" />
+      <path d="M19 21v-4h-4" />
+    </svg>
+  );
+}
+
 function BlockContent({ block, onViewFootnote, onLineHtmlChange, onLineContextMenu }: {
   block: ContentBlock;
   onViewFootnote?: (ref: string) => void;
@@ -252,11 +292,12 @@ function BlockContent({ block, onViewFootnote, onLineHtmlChange, onLineContextMe
 }
 
 function DocumentViewer({
-  contentBlocks, selectedSectionId, footnotes, expandedFootnoteId,
+  contentBlocks, selectedSectionId, selectedSectionStatus = "pending", footnotes, expandedFootnoteId,
   currentSelection, showSelectionMenu, selectionMenuPos,
   onUpdateLineText, onToggleFootnote,
   onSelectText, onShowSelectionMenu,
   onShowSources,
+  onReanalyzeSection,
 }: DocumentViewerProps) {
   const viewerRef = useRef<HTMLDivElement>(null);
 
@@ -264,6 +305,10 @@ function DocumentViewer({
     ? contentBlocks.filter((block) => block.sectionId === selectedSectionId)
     : [];
   const showEmptyState = !selectedSectionId;
+  const showParsingState = !!selectedSectionId && selectedSectionStatus === "parsing" && filteredBlocks.length === 0;
+  const showParsingBanner = !!selectedSectionId && selectedSectionStatus === "parsing" && filteredBlocks.length > 0;
+  const showReanalyzeButton = !!selectedSectionId && selectedSectionStatus !== "pending";
+  const isReanalyzing = selectedSectionStatus === "parsing";
 
   // 监听选中变化，同步 hasSelection 状态用于工具栏按钮启用
   const [hasSelection, setHasSelection] = useState(false);
@@ -355,6 +400,24 @@ function DocumentViewer({
       <div className="flex flex-wrap items-center px-4 py-2 border-b border-black/5 bg-white/50 gap-x-1">
         <h2 className="text-sm font-semibold text-neutral-700 tracking-tight whitespace-nowrap flex-shrink-0">文档解析</h2>
         <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
+          {showReanalyzeButton && (
+            <button
+              type="button"
+              aria-label={isReanalyzing ? "正在重新解析" : "重新解析"}
+              title={isReanalyzing ? "正在重新解析" : "重新解析"}
+              onClick={() => {
+                if (selectedSectionId) onReanalyzeSection?.(selectedSectionId);
+              }}
+              disabled={isReanalyzing}
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
+                isReanalyzing
+                  ? "cursor-not-allowed bg-neutral-100 text-neutral-400"
+                  : "cursor-pointer text-neutral-500 hover:bg-black/10 hover:text-neutral-800"
+              }`}
+            >
+              <RegenerateIcon spinning={isReanalyzing} />
+            </button>
+          )}
           <button onClick={handleDownload}
             className="cursor-pointer w-7 h-7 rounded-md flex items-center justify-center hover:bg-black/10 text-neutral-400 transition"
             title="下载">
@@ -387,9 +450,12 @@ function DocumentViewer({
             <p className="text-sm text-neutral-500 font-medium">选择章节查看内容</p>
             <p className="text-xs text-neutral-400 mt-1">点击左侧章节列表，解析内容将在此处展示</p>
           </div>
+        ) : showParsingState ? (
+          <ParsingIndicator />
         ) : (
           <div className="min-w-max" style={{ minWidth: "max-content" }}>
             <div className="max-w-3xl mx-auto">
+              {showParsingBanner && <ParsingIndicator compact />}
               {filteredBlocks.map((block, idx) => (
                 <div key={block.id}>
                   {idx > 0 && <hr className="my-4 border-black/5" />}

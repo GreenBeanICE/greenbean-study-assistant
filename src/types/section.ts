@@ -1,4 +1,6 @@
 ﻿/** 章节树中的单个章节节点 */
+export type SectionAnalysisStatus = "pending" | "parsing" | "parsed";
+
 export interface SectionNode {
   id: string;
   title: string;

@@ -361,8 +361,8 @@ describe("FileManager", () => {
     const fileBtn = screen.getByText("cours-analyse-s1.pdf").closest("button");
     expect(fileBtn).toBeDefined();
     if (fileBtn) {
-      expect(fileBtn.className).toContain("bg-black");
-      expect(fileBtn.className).toContain("text-white");
+      expect(fileBtn.className).toContain("bg-neutral-100");
+      expect(fileBtn.className).toContain("text-neutral-900");
     }
   });
 

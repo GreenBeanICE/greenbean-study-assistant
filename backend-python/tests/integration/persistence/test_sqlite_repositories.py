@@ -1,8 +1,10 @@
 import sqlite3
 
 import pytest
+from sqlalchemy import func, select
 
 from app.db.init_db import initialize_database
+from app.db.models import AnalysisResultModel
 from app.db.orm import create_database_engine, create_session_factory
 from app.entities import (
     AnalysisResult,
@@ -125,6 +127,50 @@ def test_repositories_persist_core_learning_data_after_reconnect(session_factory
         assert AnalysisResultRepository(session).get_by_id(analysis_result.id).section_id == section.id
         assert ChatSessionRepository(session).get_by_id(chat_session.id).document_id == document.id
         assert ChatMessageRepository(session).get_by_id(chat_message.id).session_id == chat_session.id
+
+
+def test_analysis_result_repository_updates_existing_section_analysis(session_factory):
+    document, unit, section, *_ = make_core_learning_data()
+    first_result = AnalysisResult(
+        document_id=document.id,
+        section_id=section.id,
+        analysis_type=AnalysisType.SECTION,
+        language="zh",
+        content_markdown="第一次解析",
+        content_json={"version": 1},
+        prompt_version="section-analysis-v1",
+    )
+    second_result = AnalysisResult(
+        document_id=document.id,
+        section_id=section.id,
+        analysis_type=AnalysisType.SECTION,
+        language="zh",
+        content_markdown="重新解析后的内容",
+        content_json={"version": 2},
+        prompt_version="section-analysis-v1",
+    )
+
+    with session_factory() as session:
+        DocumentRepository(session).save(document)
+        DocumentUnitRepository(session).save(unit)
+        SectionRepository(session).save(section)
+        repository = AnalysisResultRepository(session)
+        repository.save(first_result)
+        session.commit()
+
+        saved = repository.save(second_result)
+        session.commit()
+
+        count = session.scalar(select(func.count()).select_from(AnalysisResultModel))
+
+    with session_factory() as session:
+        repository = AnalysisResultRepository(session)
+        persisted = repository.get_by_id(saved.id)
+
+    assert count == 1
+    assert saved.id == first_result.id
+    assert persisted.content_markdown == "重新解析后的内容"
+    assert persisted.content_json == {"version": 2}
 
 
 def test_embedding_repository_saves_chunk_embedding_and_traces_to_document_unit(session_factory):

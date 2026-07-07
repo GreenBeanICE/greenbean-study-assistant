@@ -103,7 +103,7 @@ class SectionAnalysisService:
             prompt_version=prompt_version,
         )
         if self.analysis_result_repository is not None:
-            self.analysis_result_repository.save(result)
+            result = self.analysis_result_repository.save(result)
             repository_session = getattr(self.analysis_result_repository, "session", None)
             if repository_session is not None:
                 repository_session.commit()

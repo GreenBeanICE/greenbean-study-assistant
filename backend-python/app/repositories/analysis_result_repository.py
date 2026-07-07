@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import AnalysisResultModel
@@ -12,10 +13,9 @@ class AnalysisResultRepository:
     def save(self, result: AnalysisResult) -> AnalysisResult:
         model = self.session.get(AnalysisResultModel, result.id)
         if model is None:
-            model = AnalysisResultModel(
-                id=result.id,
-                created_at=datetime_value(result.created_at),
-            )
+            model = self._get_current_section_analysis(result)
+        if model is None:
+            model = AnalysisResultModel(id=result.id, created_at=datetime_value(result.created_at))
             self.session.add(model)
         model.document_id = result.document_id
         model.section_id = result.section_id
@@ -26,12 +26,36 @@ class AnalysisResultRepository:
         model.model_name = result.model_name
         model.prompt_version = result.prompt_version
         model.updated_at = datetime_value(result.updated_at)
-        return result
+        return self._to_entity(model)
 
     def get_by_id(self, result_id: str) -> AnalysisResult | None:
         model = self.session.get(AnalysisResultModel, result_id)
         if model is None:
             return None
+        return self._to_entity(model)
+
+    def _get_current_section_analysis(
+        self,
+        result: AnalysisResult,
+    ) -> AnalysisResultModel | None:
+        if result.section_id is None:
+            return None
+        statement = (
+            select(AnalysisResultModel)
+            .where(
+                AnalysisResultModel.document_id == result.document_id,
+                AnalysisResultModel.section_id == result.section_id,
+                AnalysisResultModel.analysis_type == enum_value(result.analysis_type),
+                AnalysisResultModel.language == result.language,
+                AnalysisResultModel.prompt_version == result.prompt_version,
+            )
+            .order_by(AnalysisResultModel.created_at.desc())
+            .limit(1)
+        )
+        return self.session.scalars(statement).first()
+
+    @staticmethod
+    def _to_entity(model: AnalysisResultModel) -> AnalysisResult:
         return AnalysisResult(
             id=model.id,
             document_id=model.document_id,

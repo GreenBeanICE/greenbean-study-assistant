@@ -1,14 +1,51 @@
 import { motion, AnimatePresence } from "framer-motion";
 import type { SectionTreeProps } from "../../type";
-import type { SectionNode } from "../../../../types/section";
+import type { SectionAnalysisStatus, SectionNode } from "../../../../types/section";
 
-function TreeNode({ node, depth = 0, selectedSectionId, onSelect, onToggle }: {
+function SectionStatusIcon({
+  status,
+  title,
+}: {
+  status: SectionAnalysisStatus;
+  title: string;
+}) {
+  if (status === "parsed") {
+    return (
+      <span
+        aria-label={`${title} 解析完成`}
+        title="解析完成"
+        className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white"
+      >
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      </span>
+    );
+  }
+  if (status === "parsing") {
+    return (
+      <span
+        role="status"
+        aria-label={`${title} 正在解析`}
+        title="正在解析"
+        className="flex h-4 w-4 flex-shrink-0 items-center justify-center"
+      >
+        <span className="h-3 w-3 rounded-full border-2 border-blue-500 border-t-transparent animate-spin" />
+      </span>
+    );
+  }
+  return <span className="h-4 w-4 flex-shrink-0" aria-hidden="true" />;
+}
+
+function TreeNode({ node, depth = 0, selectedSectionId, sectionAnalysisStatuses, onSelect, onToggle }: {
   node: SectionNode; depth?: number; selectedSectionId: string | null;
   onSelect: (sectionId: string) => void; onToggle: (sectionId: string) => void;
+  sectionAnalysisStatuses: Record<string, SectionAnalysisStatus>;
 }) {
   const hasChildren = node.children && node.children.length > 0;
   const isSelected = selectedSectionId === node.id;
   const isExpanded = node.expanded ?? true;
+  const status = sectionAnalysisStatuses[node.id] ?? "pending";
 
   return (
     <div>
@@ -22,18 +59,19 @@ function TreeNode({ node, depth = 0, selectedSectionId, onSelect, onToggle }: {
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6" /></svg>
           </span>
         ) : <span className="flex-shrink-0 w-4" />}
+        <SectionStatusIcon status={status} title={node.title} />
         <span className="font-medium truncate text-[13px]">{node.index ? `${node.index} ` : ""}{node.title}</span>
       </button>
       <AnimatePresence>{hasChildren && isExpanded && (
         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
-          {node.children!.map((child) => <TreeNode key={child.id} node={child} depth={depth + 1} selectedSectionId={selectedSectionId} onSelect={onSelect} onToggle={onToggle} />)}
+          {node.children!.map((child) => <TreeNode key={child.id} node={child} depth={depth + 1} selectedSectionId={selectedSectionId} sectionAnalysisStatuses={sectionAnalysisStatuses} onSelect={onSelect} onToggle={onToggle} />)}
         </motion.div>
       )}</AnimatePresence>
     </div>
   );
 }
 
-function SectionTree({ sections, selectedSectionId, onSelect, onToggle, onBack, title: customTitle }: SectionTreeProps & { onBack?: () => void; title?: string }) {
+function SectionTree({ sections, selectedSectionId, sectionAnalysisStatuses = {}, onSelect, onToggle, onBack, title: customTitle }: SectionTreeProps & { onBack?: () => void; title?: string }) {
   return (
     <div className="flex flex-col h-full">
       <div className="flex items-center gap-2 px-4 py-3 border-b border-black/5">
@@ -58,7 +96,7 @@ function SectionTree({ sections, selectedSectionId, onSelect, onToggle, onBack, 
             <p className="text-sm text-neutral-400">暂无章节数据</p>
             <p className="text-xs text-neutral-300 mt-1">请先上传并解析文档</p>
           </div>
-        ) : sections.map((node) => <TreeNode key={node.id} node={node} selectedSectionId={selectedSectionId} onSelect={onSelect} onToggle={onToggle} />)}
+        ) : sections.map((node) => <TreeNode key={node.id} node={node} selectedSectionId={selectedSectionId} sectionAnalysisStatuses={sectionAnalysisStatuses} onSelect={onSelect} onToggle={onToggle} />)}
       </div>
     </div>
   );

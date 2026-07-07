@@ -15,6 +15,7 @@ function createTestState(): WorkspaceState {
     sourcePages: [], activeSourceCitations: [], tokenUsage: 0,
     leftCollapsed: false, rightCollapsed: false, leftPanelWidth: 256,
     rightPanelWidth: 302, documentTitle: "test.pdf", analysisError: null,
+    sectionAnalysisStatuses: {},
   };
 }
 
@@ -270,7 +271,7 @@ describe("WorkspacePage", () => {
     }));
     renderLegacyWorkspace();
     selectLegacyCourseFile();
-    fireEvent.click(screen.getByText((c) => c.includes("1.1 背景介绍")));
+    fireEvent.click(screen.getByText((c) => c.includes("第三章：方法论")));
 
     await waitFor(() => {
       expect(screen.getByText("尚未配置 AI 模型服务")).toBeDefined();
@@ -854,8 +855,28 @@ describe("WorkspacePage", () => {
     expect(document.querySelectorAll("[data-source-highlight='true']").length).toBeGreaterThanOrEqual(1);
   });
 
-  it("选择章节后消费后端句子级 citations/source_pages 并支持显示来源", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+  it("已有解析内容的小节左侧显示完成标记", () => {
+    renderLegacyWorkspace();
+
+    selectLegacyCourseFile();
+
+    expect(screen.getByLabelText("1.1 背景介绍 解析完成")).toBeDefined();
+  });
+
+  it("点击已有解析内容的小节只切换查看，不重新请求解析", () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
+    fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
+
+    expect(screen.getByText("人工智能正在改变教育资料的学习方式。")).toBeDefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("已解析小节点击重新解析按钮后重新请求并刷新内容", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         code: 200,
@@ -865,6 +886,68 @@ describe("WorkspacePage", () => {
           content_json: {
             section_id: "ch1-1",
             section_title: "1.1 背景介绍",
+            status: "completed",
+            sentences: [
+              {
+                id: "api-s1",
+                text: "重新解析后的内容已经更新。",
+                citations: [
+                  {
+                    id: "api-c1",
+                    page: 1,
+                    document_unit_id: "api-unit-1",
+                    chunk_id: null,
+                    source_text: "重新解析后的来源文本",
+                    start_char: 0,
+                    end_char: 8,
+                  },
+                ],
+              },
+            ],
+            source_pages: [
+              {
+                page: 1,
+                document_unit_id: "api-unit-1",
+                text: "重新解析后的来源文本。",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
+    fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
+    fireEvent.click(screen.getByRole("button", { name: "重新解析" }));
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(await screen.findByText("重新解析后的内容已经更新。")).toBeDefined();
+  });
+
+  it("点击尚无内容的小节后显示解析中状态", () => {
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => {})));
+
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
+    fireEvent.click(screen.getByText((content) => content.includes("第三章：方法论")));
+
+    expect(screen.getByLabelText("第三章：方法论 正在解析")).toBeDefined();
+    expect(screen.getByText("正在解析小节内容")).toBeDefined();
+  });
+
+  it("选择章节后消费后端句子级 citations/source_pages 并支持显示来源", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        message: "小节分析完成",
+        data: {
+          section_id: "ch3",
+          content_json: {
+            section_id: "ch3",
+            section_title: "第三章：方法论",
             status: "completed",
             sentences: [
               {
@@ -897,7 +980,7 @@ describe("WorkspacePage", () => {
 
     renderLegacyWorkspace();
     selectLegacyCourseFile();
-    fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
+    fireEvent.click(screen.getByText((content) => content.includes("第三章：方法论")));
 
     const sentence = await screen.findByText("后端返回的解析句子可以追溯到原文。");
     fireEvent.contextMenu(sentence);
@@ -1418,6 +1501,27 @@ describe("workspaceReducer", () => {
 
   it("SET_DOC_TITLE", () => {
     expect(workspaceReducer(createTestState(), { type: "SET_DOC_TITLE", title: "new.pdf" }).documentTitle).toBe("new.pdf");
+  });
+
+  it("SET_SECTION_ANALYSIS_STATUS", () => {
+    expect(
+      workspaceReducer(createTestState(), {
+        type: "SET_SECTION_ANALYSIS_STATUS",
+        sectionId: "ch1",
+        status: "parsing",
+      }).sectionAnalysisStatuses.ch1,
+    ).toBe("parsing");
+  });
+
+  it("SET_SECTION_ANALYSIS marks section parsed", () => {
+    const result = workspaceReducer(createTestState(), {
+      type: "SET_SECTION_ANALYSIS",
+      sectionId: "ch1",
+      contentBlock: { id: "b1", sectionId: "ch1", title: "T", contentType: "text" },
+      sourcePages: [],
+    });
+
+    expect(result.sectionAnalysisStatuses.ch1).toBe("parsed");
   });
 
   it("default case returns state unchanged", () => {

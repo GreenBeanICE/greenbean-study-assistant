@@ -1,5 +1,6 @@
 import type {
   SectionNode,
+  SectionAnalysisStatus,
   ContentBlock,
   FootnoteReference,
   SourceCitation,
@@ -33,6 +34,7 @@ export interface WorkspaceState {
   rightPanelWidth: number;
   documentTitle: string;
   analysisError: string | null;
+  sectionAnalysisStatuses: Record<string, SectionAnalysisStatus>;
 }
 
 export type WorkspaceAction =
@@ -51,6 +53,7 @@ export type WorkspaceAction =
   | { type: "SET_SECTION_ANALYSIS"; sectionId: string; contentBlock: ContentBlock; sourcePages: SourcePage[] }
   | { type: "SET_SECTIONS"; sections: SectionNode[] }
   | { type: "SET_ANALYSIS_ERROR"; message: string | null }
+  | { type: "SET_SECTION_ANALYSIS_STATUS"; sectionId: string; status: SectionAnalysisStatus }
   | { type: "SET_CHAT_INPUT"; text: string }
   | { type: "SEND_CHAT_MESSAGE"; message: ChatMessage }
   | { type: "SET_LOADING"; loading: boolean }
@@ -65,6 +68,7 @@ export type WorkspaceAction =
 export interface SectionTreeProps {
   sections: SectionNode[];
   selectedSectionId: string | null;
+  sectionAnalysisStatuses?: Record<string, SectionAnalysisStatus>;
   onSelect: (sectionId: string) => void;
   onToggle: (sectionId: string) => void;
 }
@@ -72,6 +76,7 @@ export interface SectionTreeProps {
 export interface DocumentViewerProps {
   contentBlocks: ContentBlock[];
   selectedSectionId: string | null;
+  selectedSectionStatus?: SectionAnalysisStatus;
   footnotes: FootnoteReference[];
   expandedFootnoteId: string | null;
   currentSelection: TextSelection | null;
@@ -85,6 +90,7 @@ export interface DocumentViewerProps {
   onShowSelectionMenu: (show: boolean, pos?: { x: number; y: number }) => void;
   onQuoteSelection: () => void;
   onShowSources: (citations: SourceCitation[]) => void;
+  onReanalyzeSection?: (sectionId: string) => void;
 }
 
 export interface ChatPanelProps {

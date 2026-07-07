@@ -131,11 +131,69 @@ describe("DocumentViewer", () => {
     expect(screen.getByText("点击左侧章节列表，解析内容将在此处展示")).toBeDefined();
   });
 
+  it("选择章节且正在解析但暂无内容时显示解析中状态", () => {
+    render(
+      <DocumentViewer
+        {...defaultProps}
+        contentBlocks={[]}
+        selectedSectionId="ch1-1"
+        selectedSectionStatus="parsing"
+      />,
+    );
+    expect(screen.getByText("正在解析小节内容")).toBeDefined();
+    expect(screen.getByText("解析完成后会在这里展示内容")).toBeDefined();
+  });
+
+  it("选择章节且已有内容正在刷新时显示解析中提示条", () => {
+    render(
+      <DocumentViewer
+        {...defaultProps}
+        selectedSectionId="ch1-1"
+        selectedSectionStatus="parsing"
+      />,
+    );
+    expect(screen.getByText("正在解析小节内容")).toBeDefined();
+    expect(screen.getByText("AI技术发展迅速。")).toBeDefined();
+  });
+
   it("选择章节后显示内容块", () => {
     render(<DocumentViewer {...defaultProps} selectedSectionId="ch1-1" />);
     expect(screen.getByText("1.1 背景介绍")).toBeDefined();
     expect(screen.getByText("AI技术发展迅速。")).toBeDefined();
     expect(screen.getByText("教育领域应用广泛。")).toBeDefined();
+  });
+
+  it("已解析章节显示重新解析按钮并触发回调", () => {
+    const onReanalyzeSection = vi.fn();
+    render(
+      <DocumentViewer
+        {...defaultProps}
+        selectedSectionId="ch1-1"
+        selectedSectionStatus="parsed"
+        onReanalyzeSection={onReanalyzeSection}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "重新解析" }));
+
+    expect(onReanalyzeSection).toHaveBeenCalledWith("ch1-1");
+  });
+
+  it("正在解析时重新解析按钮不可重复点击", () => {
+    const onReanalyzeSection = vi.fn();
+    render(
+      <DocumentViewer
+        {...defaultProps}
+        selectedSectionId="ch1-1"
+        selectedSectionStatus="parsing"
+        onReanalyzeSection={onReanalyzeSection}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "正在重新解析" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+    expect(onReanalyzeSection).not.toHaveBeenCalled();
   });
 
   it("显示下载和分享按钮", () => {

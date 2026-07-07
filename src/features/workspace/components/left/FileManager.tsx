@@ -283,7 +283,9 @@ export default function FileManager({
                 ? "px-2 py-1.5 rounded-lg"
                 : "px-2.5 py-2 rounded-xl"
             } ${
-              isSelected ? "bg-black text-white shadow-sm" : "text-neutral-600 hover:bg-black/5"
+              isSelected
+                ? "bg-neutral-100 text-neutral-900 ring-1 ring-neutral-200"
+                : "text-neutral-600 hover:bg-black/5"
             }`}
           >
             <div className={`flex-shrink-0 rounded-md flex items-center justify-center font-bold ${
@@ -291,11 +293,11 @@ export default function FileManager({
             }`} style={{ backgroundColor: style.bg, color: style.text }}>
               {style.label}
             </div>
-            <span className={`font-medium truncate ${compact ? "text-[11px]" : "text-xs"} ${isSelected ? "text-white" : "text-neutral-700"}`}>
+            <span className={`font-medium truncate ${compact ? "text-[11px]" : "text-xs"} ${isSelected ? "text-neutral-900" : "text-neutral-700"}`}>
               {file.name}
             </span>
             {!compact && (
-              <span className={`ml-auto text-[9px] ${isSelected ? "text-white/60" : "text-neutral-400"}`}>{file.size}</span>
+              <span className={`ml-auto text-[9px] ${isSelected ? "text-neutral-500" : "text-neutral-400"}`}>{file.size}</span>
             )}
           </button>
         )}

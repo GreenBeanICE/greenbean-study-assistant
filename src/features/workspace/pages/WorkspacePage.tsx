@@ -1,4 +1,4 @@
-import { useReducer, useCallback, useEffect, useState, useRef } from "react";
+import { useReducer, useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import SectionTree from "../components/left/SectionTree";
 import FileManager from "../components/left/FileManager";
@@ -19,7 +19,7 @@ import {
   type UploadedDocument,
 } from "../../document/api/documentApi";
 import type { WorkspaceState, WorkspaceAction, WorkspacePageProps, TextFormatAction } from "../type";
-import type { SectionNode, ContentBlock, ContentLine, FootnoteReference, SourceCitation, SourcePage } from "../../../types/section";
+import type { SectionAnalysisStatus, SectionNode, ContentBlock, ContentLine, FootnoteReference, SourceCitation, SourcePage } from "../../../types/section";
 import type { ChatMessage } from "../../../types/chat";
 import type { FileItem, FileType, Folder } from "../components/left/FileManager";
 
@@ -82,11 +82,15 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selectionMenuPos: null,
       };
     case "SHOW_CHAT": return { ...state, rightPanelMode: "chat", rightCollapsed: false };
-    case "SET_SECTIONS": return { ...state, sections: action.sections, selectedSectionId: null };
+    case "SET_SECTIONS": return { ...state, sections: action.sections, selectedSectionId: null, sectionAnalysisStatuses: {} };
     case "SET_SECTION_ANALYSIS":
       return {
         ...state,
         analysisError: null,
+        sectionAnalysisStatuses: {
+          ...state.sectionAnalysisStatuses,
+          [action.sectionId]: "parsed",
+        },
         contentBlocks: [
           ...state.contentBlocks.filter((block) => block.sectionId !== action.sectionId),
           action.contentBlock,
@@ -94,6 +98,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         sourcePages: action.sourcePages,
       };
     case "SET_ANALYSIS_ERROR": return { ...state, analysisError: action.message };
+    case "SET_SECTION_ANALYSIS_STATUS":
+      return {
+        ...state,
+        sectionAnalysisStatuses: {
+          ...state.sectionAnalysisStatuses,
+          [action.sectionId]: action.status,
+        },
+      };
     case "SET_CHAT_INPUT": return { ...state, chatInput: action.text };
     case "SEND_CHAT_MESSAGE": {
       const userMsg: ChatMessage = { id: `msg-${Date.now()}`, role: "user", content: state.quotedText ? `[引用] ${state.quotedText}\n\n${state.chatInput}` : state.chatInput, createdAt: new Date().toISOString() };
@@ -182,6 +194,30 @@ function fileTypeFromName(filename: string): FileType {
   return "TXT";
 }
 
+function buildSectionAnalysisStatuses(
+  sections: SectionNode[],
+  contentBlocks: ContentBlock[],
+  explicitStatuses: Record<string, SectionAnalysisStatus>,
+): Record<string, SectionAnalysisStatus> {
+  const contentSectionIds = new Set(contentBlocks.map((block) => block.sectionId));
+  const statuses: Record<string, SectionAnalysisStatus> = {};
+  const visit = (nodes: SectionNode[]) => {
+    nodes.forEach((node) => {
+      const explicitStatus = explicitStatuses[node.id];
+      if (explicitStatus === "parsing") {
+        statuses[node.id] = "parsing";
+      } else if (explicitStatus === "parsed" || contentSectionIds.has(node.id)) {
+        statuses[node.id] = "parsed";
+      } else {
+        statuses[node.id] = "pending";
+      }
+      if (node.children) visit(node.children);
+    });
+  };
+  visit(sections);
+  return statuses;
+}
+
 function fileStatusFromDocumentStatus(status: string): FileItem["status"] {
   if (status === "parsed") return "parsed";
   if (status === "parsing") return "parsing";
@@ -229,6 +265,7 @@ function WorkspacePage({
     leftCollapsed: false, rightCollapsed: false,
     leftPanelWidth: 256, rightPanelWidth: 302, documentTitle: initialDocumentTitle,
     analysisError: null,
+    sectionAnalysisStatuses: {},
   });
 
   rightWidthRef.current = state.rightPanelWidth;
@@ -416,8 +453,15 @@ function WorkspacePage({
     setSelectedFileId(null);
   }, []);
 
-  const handleSectionSelect = useCallback((id: string) => {
-    d(id);
+  const scrollToSectionBlock = useCallback((id: string) => {
+    setTimeout(() => {
+      const el = document.getElementById(`block-${id}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 50);
+  }, []);
+
+  const requestSectionAnalysis = useCallback((id: string) => {
+    dispatch({ type: "SET_SECTION_ANALYSIS_STATUS", sectionId: id, status: "parsing" });
     analyzeSection(id)
       .then((analysis) => {
         dispatch({
@@ -425,23 +469,42 @@ function WorkspacePage({
           sectionId: id,
           contentBlock: analysis.contentBlock,
           sourcePages: analysis.sourcePages,
-        } as any);
+        });
       })
       .catch((error: unknown) => {
+        dispatch({ type: "SET_SECTION_ANALYSIS_STATUS", sectionId: id, status: "pending" });
         if (
           error instanceof SectionAnalysisApiError &&
           error.code === "AI_PROVIDER_NOT_CONFIGURED"
         ) {
-          dispatch({ type: "SET_ANALYSIS_ERROR", message: "尚未配置 AI 模型服务" } as any);
+          dispatch({ type: "SET_ANALYSIS_ERROR", message: "尚未配置 AI 模型服务" });
         }
       });
-    setTimeout(() => {
-      const el = document.getElementById(`block-${id}`);
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 50);
-  }, [d]);
+  }, []);
+
+  const handleSectionSelect = useCallback((id: string) => {
+    d(id);
+    scrollToSectionBlock(id);
+    const hasParsedContent = state.contentBlocks.some((block) => block.sectionId === id);
+    const currentStatus = state.sectionAnalysisStatuses[id];
+    if (hasParsedContent || currentStatus === "parsed" || currentStatus === "parsing") return;
+    requestSectionAnalysis(id);
+  }, [d, requestSectionAnalysis, scrollToSectionBlock, state.contentBlocks, state.sectionAnalysisStatuses]);
+
+  const handleReanalyzeSection = useCallback((id: string) => {
+    d(id);
+    scrollToSectionBlock(id);
+    requestSectionAnalysis(id);
+  }, [d, requestSectionAnalysis, scrollToSectionBlock]);
 
   const showLeftPanel = leftMode !== null;
+  const sectionAnalysisStatuses = useMemo(
+    () => buildSectionAnalysisStatuses(state.sections, state.contentBlocks, state.sectionAnalysisStatuses),
+    [state.sections, state.contentBlocks, state.sectionAnalysisStatuses],
+  );
+  const selectedSectionStatus = state.selectedSectionId
+    ? sectionAnalysisStatuses[state.selectedSectionId] ?? "pending"
+    : "pending";
 
   return (
     <motion.div
@@ -522,6 +585,7 @@ function WorkspacePage({
                         )}
                         <div className="min-h-0 flex-1">
                           <SectionTree sections={state.sections} selectedSectionId={state.selectedSectionId}
+                            sectionAnalysisStatuses={sectionAnalysisStatuses}
                             onSelect={handleSectionSelect} onToggle={togg} onBack={handleBackToFiles} title={selectedFileName} />
                         </div>
                       </div>
@@ -542,11 +606,12 @@ function WorkspacePage({
             </div>
           )}
           <DocumentViewer contentBlocks={state.contentBlocks} selectedSectionId={state.selectedSectionId}
+            selectedSectionStatus={selectedSectionStatus}
             footnotes={state.footnotes} expandedFootnoteId={state.expandedFootnoteId}
             currentSelection={state.currentSelection} showSelectionMenu={state.showSelectionMenu} selectionMenuPos={state.selectionMenuPos}
             onToggleHighlight={th} onUpdateLineText={ut} onFormatLine={fmt}
             onToggleFootnote={tf} onSelectText={sel} onShowSelectionMenu={sm} onQuoteSelection={qs}
-            onShowSources={showSources} />
+            onShowSources={showSources} onReanalyzeSection={handleReanalyzeSection} />
         </main>
 
         <ResizableHandle onResize={setRightW} position="right" onDoubleClick={toggleRightPanel} />
