@@ -157,6 +157,28 @@ def _create_schema(connection: sqlite3.Connection, embedding_dimension: int) -> 
             UNIQUE (document_unit_id, sequence_index)
         );
 
+        CREATE TABLE IF NOT EXISTS section_unit_links (
+            id TEXT PRIMARY KEY,
+            section_id TEXT NOT NULL,
+            document_unit_id TEXT NOT NULL,
+            order_index INTEGER NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (section_id) REFERENCES sections(id),
+            FOREIGN KEY (document_unit_id) REFERENCES document_units(id),
+            UNIQUE (section_id, document_unit_id),
+            UNIQUE (section_id, order_index)
+        );
+
+        CREATE TABLE IF NOT EXISTS chunk_section_links (
+            id TEXT PRIMARY KEY,
+            chunk_id TEXT NOT NULL,
+            section_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (chunk_id) REFERENCES chunks(id),
+            FOREIGN KEY (section_id) REFERENCES sections(id),
+            UNIQUE (chunk_id, section_id)
+        );
+
         CREATE TABLE IF NOT EXISTS analysis_results (
             id TEXT PRIMARY KEY,
             document_id TEXT NOT NULL,

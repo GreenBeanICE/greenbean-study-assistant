@@ -1,4 +1,4 @@
-"""按章节页码范围构建上下文的测试。"""
+"""按数据库关联构建章节上下文的测试。"""
 
 import pytest
 
@@ -40,6 +40,16 @@ class FakeDocumentUnitRepository:
         ]
 
 
+class FakeSectionUnitLinkRepository:
+    def __init__(self, units_by_section: dict[str, list[DocumentUnit]]) -> None:
+        self._units_by_section = units_by_section
+        self.received_section_id: str | None = None
+
+    def list_document_units_by_section(self, section_id: str) -> list[DocumentUnit]:
+        self.received_section_id = section_id
+        return self._units_by_section.get(section_id, [])
+
+
 def _section(
     *,
     section_id: str = "section-1",
@@ -78,26 +88,33 @@ def _unit(
 
 
 def test_build_for_section_returns_ordered_units_and_joined_context_text():
-    """按 section 页码范围召回 DocumentUnit，并保留可追溯来源。"""
+    """按 section_unit_links 召回 DocumentUnit，并保留可追溯来源。"""
     section = _section()
-    document_unit_repository = FakeDocumentUnitRepository(
+    document_unit_repository = FakeDocumentUnitRepository([])
+    section_unit_link_repository = FakeSectionUnitLinkRepository(
+        {
+            section.id: [
+                _unit(
+                    unit_id="unit-3",
+                    sequence_index=3,
+                    text_content="第三页内容",
+                    page_number=3,
+                ),
+                _unit(
+                    unit_id="unit-2",
+                    sequence_index=2,
+                    text_content="第二页内容",
+                    page_number=2,
+                ),
+            ]
+        }
+    )
+    page_range_repository = FakeDocumentUnitRepository(
         [
-            _unit(
-                unit_id="unit-3",
-                sequence_index=3,
-                text_content="第三页内容",
-                page_number=3,
-            ),
             _unit(
                 unit_id="unit-1",
                 sequence_index=1,
-                text_content="第一页不属于本节",
-                page_number=1,
-            ),
-            _unit(
-                unit_id="unit-2",
-                sequence_index=2,
-                text_content="第二页内容",
+                text_content="页码范围内但未关联的内容",
                 page_number=2,
             ),
         ]
@@ -105,11 +122,14 @@ def test_build_for_section_returns_ordered_units_and_joined_context_text():
     builder = SectionContextBuilder(
         section_repository=FakeSectionRepository({section.id: section}),
         document_unit_repository=document_unit_repository,
+        section_unit_link_repository=section_unit_link_repository,
     )
 
     context = builder.build_for_section(section.id)
 
-    assert document_unit_repository.received_query == ("document-1", 2, 3)
+    assert section_unit_link_repository.received_section_id == section.id
+    assert document_unit_repository.received_query is None
+    assert page_range_repository.received_query is None
     assert context.section_id == section.id
     assert context.document_id == "document-1"
     assert context.title == "第二章"
@@ -126,6 +146,7 @@ def test_build_for_section_returns_empty_context_when_no_units_in_page_range():
     builder = SectionContextBuilder(
         section_repository=FakeSectionRepository({section.id: section}),
         document_unit_repository=FakeDocumentUnitRepository([]),
+        section_unit_link_repository=FakeSectionUnitLinkRepository({}),
     )
 
     context = builder.build_for_section(section.id)
@@ -150,6 +171,7 @@ def test_build_for_section_rejects_missing_or_invalid_page_range(
     builder = SectionContextBuilder(
         section_repository=FakeSectionRepository({section.id: section}),
         document_unit_repository=FakeDocumentUnitRepository([]),
+        section_unit_link_repository=FakeSectionUnitLinkRepository({}),
     )
 
     with pytest.raises(SectionPageRangeMissingError):
@@ -160,6 +182,7 @@ def test_build_for_section_rejects_unknown_section_id():
     builder = SectionContextBuilder(
         section_repository=FakeSectionRepository({}),
         document_unit_repository=FakeDocumentUnitRepository([]),
+        section_unit_link_repository=FakeSectionUnitLinkRepository({}),
     )
 
     with pytest.raises(SectionNotFoundError, match="missing-section"):

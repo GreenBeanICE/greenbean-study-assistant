@@ -36,6 +36,7 @@ export interface FileManagerProps {
   /** 选中文件后的回调，返回文件名 */
   onFileSelectWithName?: (fileId: string, fileName: string) => void;
   onUploadFile?: (file: File) => Promise<FileItem | void>;
+  onDeleteFile?: (fileId: string) => Promise<void> | void;
 }
 
 type UploadStage = "recognizing" | "processing" | "outlining" | "completed";
@@ -78,6 +79,7 @@ export default function FileManager({
   onFileSelect,
   onFileSelectWithName,
   onUploadFile,
+  onDeleteFile,
 }: FileManagerProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -204,9 +206,20 @@ export default function FileManager({
 
   /** 删除文件 */
   const handleDelete = useCallback((fileId: string) => {
-    setInternalFiles((prev) => prev.filter((f) => f.id !== fileId));
-    closeContextMenu();
-  }, [closeContextMenu]);
+    const removeFile = () => {
+      setInternalFiles((prev) => prev.filter((f) => f.id !== fileId));
+      closeContextMenu();
+    };
+    if (!onDeleteFile) {
+      removeFile();
+      return;
+    }
+    Promise.resolve(onDeleteFile(fileId)).then(removeFile).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : "删除失败";
+      setUploadError(`删除失败：${message}`);
+      closeContextMenu();
+    });
+  }, [closeContextMenu, onDeleteFile]);
 
   /** 开始重命名 */
   const handleStartRename = useCallback((fileId: string) => {

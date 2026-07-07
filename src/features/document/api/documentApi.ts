@@ -52,6 +52,14 @@ export interface ConfirmOutlineResult {
   embeddingStatus: string;
 }
 
+export interface RegenerateOutlineResult extends ConfirmOutlineResult {
+  replaced: boolean;
+}
+
+export interface DeleteDocumentResult {
+  deleted: boolean;
+}
+
 interface ApiOutlineCandidateSection {
   temp_id: string;
   title: string;
@@ -106,14 +114,39 @@ interface ConfirmApiResponse {
   data: {
     sections: Array<{
       id: string;
+      document_id?: string;
       title: string;
       level: number;
       order_index: number;
       parent_section_id: string | null;
+      start_page?: number | null;
+      end_page?: number | null;
+      metadata_json?: unknown;
     }>;
     section_unit_links_status: string;
     chunk_status: string;
     embedding_status: string;
+  };
+}
+
+interface ListSectionsApiResponse {
+  code: number;
+  data: {
+    sections: ConfirmApiResponse["data"]["sections"];
+  };
+}
+
+interface RegenerateApiResponse {
+  code: number;
+  data: ConfirmApiResponse["data"] & {
+    replaced: boolean;
+  };
+}
+
+interface DeleteDocumentApiResponse {
+  code: number;
+  data: {
+    deleted: boolean;
   };
 }
 
@@ -175,6 +208,47 @@ export async function confirmOutlineCandidate(
   }
   const payload = (await response.json()) as ConfirmApiResponse;
   return {
+    sections: toSectionTree(payload.data.sections),
+    sectionUnitLinksStatus: payload.data.section_unit_links_status,
+    chunkStatus: payload.data.chunk_status,
+    embeddingStatus: payload.data.embedding_status,
+  };
+}
+
+export async function listDocumentSections(documentId: string): Promise<SectionNode[]> {
+  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/sections`), {
+    method: "GET",
+  });
+  if (!response.ok) {
+    throw new Error(`Document sections failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as ListSectionsApiResponse;
+  return toSectionTree(payload.data.sections);
+}
+
+export async function deleteDocument(documentId: string): Promise<DeleteDocumentResult> {
+  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}`), {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw new Error(`Document delete failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as DeleteDocumentApiResponse;
+  return { deleted: payload.data.deleted };
+}
+
+export async function regenerateDocumentOutline(
+  documentId: string,
+): Promise<RegenerateOutlineResult> {
+  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/regenerate`), {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new Error(`Outline regeneration failed: ${response.status}`);
+  }
+  const payload = (await response.json()) as RegenerateApiResponse;
+  return {
+    replaced: payload.data.replaced,
     sections: toSectionTree(payload.data.sections),
     sectionUnitLinksStatus: payload.data.section_unit_links_status,
     chunkStatus: payload.data.chunk_status,

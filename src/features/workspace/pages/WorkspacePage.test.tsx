@@ -964,7 +964,7 @@ describe("WorkspacePage", () => {
                 parent_section_id: null,
               },
             ],
-            section_unit_links_status: "metadata_fallback",
+            section_unit_links_status: "database_links",
             chunk_status: "created",
             embedding_status: "unavailable",
           },
@@ -1093,6 +1093,179 @@ describe("WorkspacePage", () => {
 
     expect(await screen.findByText("uploaded.pdf")).toBeDefined();
     expect(screen.queryByText("暂无文档")).toBeNull();
+  });
+
+  it("重新选择已上传文档时从后端读取已保存正式大纲", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            documents: [
+              {
+                id: "doc-persisted",
+                filename: "persisted-course.pdf",
+                title: "persisted-course",
+                file_type: "pdf",
+                file_path: "data/uploads/doc-persisted-persisted-course.pdf",
+                page_count: 33,
+                status: "parsed",
+              },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            sections: [
+              {
+                id: "sec-saved",
+                title: "已保存 AI 大纲章节",
+                level: 1,
+                order_index: 0,
+                parent_section_id: null,
+              },
+            ],
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+    fireEvent.click(await screen.findByText("persisted-course.pdf"));
+
+    expect(await screen.findByText((content) => content.includes("已保存 AI 大纲章节"))).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents/doc-persisted/sections",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(screen.queryByText("暂无章节数据")).toBeNull();
+  });
+
+  it("文件列表中的已上传文档可以删除", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            documents: [
+              {
+                id: "doc-delete",
+                filename: "delete-me.pdf",
+                title: "delete-me",
+                file_type: "pdf",
+                file_path: "data/uploads/doc-delete-delete-me.pdf",
+                page_count: 2,
+                status: "parsed",
+              },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: { deleted: true },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+    const fileButton = (await screen.findByText("delete-me.pdf")).closest("button");
+    expect(fileButton).toBeDefined();
+    fireEvent.contextMenu(fileButton!);
+    fireEvent.click(screen.getByText("删除"));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/api/documents/doc-delete",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+    expect(screen.queryByText("delete-me.pdf")).toBeNull();
+  });
+
+  it("重新生成大纲会替换当前章节树", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            documents: [
+              {
+                id: "doc-regenerate",
+                filename: "outline-course.pdf",
+                title: "outline-course",
+                file_type: "pdf",
+                file_path: "data/uploads/doc-regenerate-outline-course.pdf",
+                page_count: 2,
+                status: "parsed",
+              },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            sections: [
+              {
+                id: "sec-old",
+                title: "旧大纲章节",
+                level: 1,
+                order_index: 0,
+                parent_section_id: null,
+              },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            replaced: true,
+            sections: [
+              {
+                id: "sec-new",
+                title: "重新生成后的 AI 大纲",
+                level: 1,
+                order_index: 0,
+                parent_section_id: null,
+              },
+            ],
+            section_unit_links_status: "database_links",
+            chunk_status: "created",
+            embedding_status: "unavailable",
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+    fireEvent.click(await screen.findByText("outline-course.pdf"));
+    expect(await screen.findByText((content) => content.includes("旧大纲章节"))).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "重新生成大纲" }));
+
+    expect(await screen.findByText((content) => content.includes("重新生成后的 AI 大纲"))).toBeDefined();
+    expect(screen.queryByText((content) => content.includes("旧大纲章节"))).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents/doc-regenerate/outline/regenerate",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 });
 

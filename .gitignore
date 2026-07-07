@@ -58,10 +58,13 @@ pip-wheel-metadata/
 
 # Local development database
 data/*.db
+data/*.db-journal
 data/*.db-shm
 data/*.db-wal
 data/*.sqlite
+data/*.sqlite-journal
 data/*.sqlite3
+data/*.sqlite3-journal
 data/*.sqlite-shm
 data/*.sqlite-wal
 data/*.sqlite3-shm

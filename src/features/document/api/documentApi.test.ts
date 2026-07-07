@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   confirmOutlineCandidate,
+  deleteDocument,
+  listDocumentSections,
   listDocuments,
+  regenerateDocumentOutline,
   uploadDocument,
 } from "./documentApi";
 
@@ -57,7 +60,7 @@ describe("documentApi", () => {
               parent_section_id: null,
             },
           ],
-          section_unit_links_status: "metadata_fallback",
+          section_unit_links_status: "database_links",
           chunk_status: "created",
           embedding_status: "unavailable",
         },
@@ -76,7 +79,7 @@ describe("documentApi", () => {
       title: "Introduction",
       index: "1",
     });
-    expect(result.sectionUnitLinksStatus).toBe("metadata_fallback");
+    expect(result.sectionUnitLinksStatus).toBe("database_links");
   });
 
   it("lists persisted documents through the backend endpoint", async () => {
@@ -118,5 +121,95 @@ describe("documentApi", () => {
         status: "parsed",
       },
     ]);
+  });
+
+  it("loads persisted formal sections for a document", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        data: {
+          sections: [
+            {
+              id: "sec-1",
+              title: "已保存章节",
+              level: 1,
+              order_index: 0,
+              parent_section_id: null,
+            },
+          ],
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await listDocumentSections("doc-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents/doc-1/sections",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(result[0]).toMatchObject({
+      id: "sec-1",
+      title: "已保存章节",
+      index: "1",
+    });
+  });
+
+  it("deletes a persisted document through the backend endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        data: { deleted: true },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await deleteDocument("doc-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents/doc-1",
+      expect.objectContaining({ method: "DELETE" }),
+    );
+    expect(result.deleted).toBe(true);
+  });
+
+  it("regenerates the AI outline and maps the replacement sections", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        code: 200,
+        data: {
+          replaced: true,
+          sections: [
+            {
+              id: "sec-new",
+              title: "重新生成章节",
+              level: 1,
+              order_index: 0,
+              parent_section_id: null,
+            },
+          ],
+          section_unit_links_status: "database_links",
+          chunk_status: "created",
+          embedding_status: "unavailable",
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await regenerateDocumentOutline("doc-1");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/documents/doc-1/outline/regenerate",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(result.replaced).toBe(true);
+    expect(result.sections[0]).toMatchObject({
+      id: "sec-new",
+      title: "重新生成章节",
+      index: "1",
+    });
   });
 });

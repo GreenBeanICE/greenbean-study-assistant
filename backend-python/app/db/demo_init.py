@@ -20,6 +20,7 @@ from app.enums.document_file_type import DocumentFileType
 from app.enums.document_status import DocumentStatus
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.document_unit_repository import DocumentUnitRepository
+from app.repositories.relationship_repository import SectionUnitLinkRepository
 from app.repositories.section_repository import SectionRepository
 
 
@@ -119,6 +120,11 @@ def seed_demo_data(session: Session) -> None:
     DocumentRepository(session).save(document)
     DocumentUnitRepository(session).save(unit)
     SectionRepository(session).save(section)
+    SectionUnitLinkRepository(session).save_link(
+        section_id=section.id,
+        document_unit_id=unit.id,
+        order_index=0,
+    )
 
 
 def main() -> None:

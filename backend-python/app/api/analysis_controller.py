@@ -22,6 +22,7 @@ from app.rag.context_builder import (
 from app.repositories.analysis_result_repository import AnalysisResultRepository
 from app.repositories.document_unit_repository import DocumentUnitRepository
 from app.repositories.embedding_repository import EmbeddingRepository
+from app.repositories.relationship_repository import SectionUnitLinkRepository
 from app.repositories.section_repository import SectionRepository
 from app.rag.retriever import Retriever, SQLiteVecRetriever
 from app.services.agentic_search_service import AgenticSearchService
@@ -62,6 +63,7 @@ def get_section_analysis_service(
         context_builder=SectionContextBuilder(
             section_repository=SectionRepository(session),
             document_unit_repository=DocumentUnitRepository(session),
+            section_unit_link_repository=SectionUnitLinkRepository(session),
         ),
         analysis_result_repository=AnalysisResultRepository(session),
     )
@@ -79,6 +81,7 @@ def get_agentic_search_service(
     section_context_builder = SectionContextBuilder(
         section_repository=SectionRepository(session),
         document_unit_repository=DocumentUnitRepository(session),
+        section_unit_link_repository=SectionUnitLinkRepository(session),
     )
     return AgenticSearchService(
         embedding_service=EmbeddingService(

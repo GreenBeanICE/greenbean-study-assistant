@@ -90,6 +90,30 @@ class ChunkModel(Base):
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class SectionUnitLinkModel(Base):
+    __tablename__ = "section_unit_links"
+    __table_args__ = (
+        UniqueConstraint("section_id", "document_unit_id"),
+        UniqueConstraint("section_id", "order_index"),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    section_id: Mapped[str] = mapped_column(ForeignKey("sections.id"), nullable=False)
+    document_unit_id: Mapped[str] = mapped_column(ForeignKey("document_units.id"), nullable=False)
+    order_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class ChunkSectionLinkModel(Base):
+    __tablename__ = "chunk_section_links"
+    __table_args__ = (UniqueConstraint("chunk_id", "section_id"),)
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    chunk_id: Mapped[str] = mapped_column(ForeignKey("chunks.id"), nullable=False)
+    section_id: Mapped[str] = mapped_column(ForeignKey("sections.id"), nullable=False)
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class AnalysisResultModel(Base):
     __tablename__ = "analysis_results"
 

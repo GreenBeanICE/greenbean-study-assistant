@@ -25,7 +25,9 @@ from app.repositories.document_repository import DocumentRepository
 from app.repositories.document_unit_repository import DocumentUnitRepository
 from app.repositories.embedding_repository import EmbeddingRepository
 from app.repositories.section_repository import SectionRepository
+from app.rag.page_index_builder import PageIndexBuilder
 from app.services.document_ingest_service import DocumentIngestService
+from app.services.document_lifecycle_service import DocumentLifecycleService
 from app.services.embedding_service import EmbeddingService
 from app.services.section_service import (
     OutlineCandidateService,
@@ -78,6 +80,24 @@ async def list_documents(
         "message": "文档列表获取成功",
         "data": {
             "documents": [_document_list_item_to_dict(document) for document in documents],
+        },
+    }
+
+
+@router.get("/{document_id}/sections")
+async def list_document_sections(
+    document_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+):
+    document = DocumentRepository(session).get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
+    sections = SectionRepository(session).list_by_document(document_id)
+    return {
+        "code": 200,
+        "message": "文档章节获取成功",
+        "data": {
+            "sections": [_section_to_dict(section) for section in sections],
         },
     }
 
@@ -188,21 +208,7 @@ async def confirm_outline(
     if not isinstance(candidate, dict):
         raise HTTPException(status_code=400, detail="candidate is required")
 
-    embedding_dimension = 768
-    service = OutlineConfirmationService(
-        section_repository=SectionRepository(session),
-        document_unit_repository=DocumentUnitRepository(session),
-        chunk_repository=ChunkRepository(session),
-        embedding_repository=EmbeddingRepository(
-            session,
-            embedding_dimension=embedding_dimension,
-        ),
-        vector_index_builder=SQLiteVecIndexBuilder(
-            session=session,
-            embedding_dimension=embedding_dimension,
-        ),
-        chunk_size=1200,
-    )
+    service = _make_outline_confirmation_service(session)
     try:
         result = service.confirm(document=document, candidate=candidate)
         result["embedding_status"] = await _try_embed_and_index_chunks(
@@ -226,6 +232,96 @@ async def confirm_outline(
             "chunk_status": result["chunk_status"],
             "embedding_status": result["embedding_status"],
         },
+    }
+
+
+@router.post("/{document_id}/outline/regenerate")
+async def regenerate_outline(
+    document_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+):
+    document_repository = DocumentRepository(session)
+    document = document_repository.get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
+
+    document_units = DocumentUnitRepository(session).list_by_document(document_id)
+    page_index = PageIndexBuilder().build_from_document_units(
+        document_id=document_id,
+        document_units=document_units,
+    )
+    outline_service = OutlineCandidateService()
+    try:
+        chat_provider = ProviderRegistry.get_active(LLMProviderRole.OUTLINE)
+        candidate = await outline_service.build_llm_candidate(
+            document_id=document_id,
+            page_index=page_index,
+            chat_provider=chat_provider,
+        )
+    except ProviderNotFoundError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "AI_PROVIDER_NOT_CONFIGURED",
+                "message": "尚未配置 AI 模型服务",
+            },
+        ) from exc
+    if candidate.get("status") != "available":
+        raise HTTPException(status_code=503, detail=candidate.get("reason") or "AI 大纲生成不可用")
+
+    lifecycle = DocumentLifecycleService(session)
+    service = _make_outline_confirmation_service(session)
+    try:
+        lifecycle.replace_outline_data(document_id)
+        result = service.confirm(document=document, candidate=candidate)
+        result["embedding_status"] = await _try_embed_and_index_chunks(
+            session=session,
+            chunks=result["chunks"],
+        )
+        session.commit()
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(status_code=500, detail=f"重新生成大纲失败: {exc}") from exc
+
+    return {
+        "code": 200,
+        "message": "AI 大纲重新生成完成",
+        "data": {
+            "replaced": True,
+            "sections": [_section_to_dict(section) for section in result["sections"]],
+            "section_unit_links_status": result["section_unit_links_status"],
+            "chunk_status": result["chunk_status"],
+            "embedding_status": result["embedding_status"],
+        },
+    }
+
+
+@router.delete("/{document_id}")
+async def delete_document(
+    document_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+):
+    document = DocumentRepository(session).get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"Document not found: {document_id}")
+
+    lifecycle = DocumentLifecycleService(session)
+    try:
+        deleted = lifecycle.delete_document(document_id)
+        _uploaded_file_path(document.file_path, uploads_dir=uploads_dir).unlink(missing_ok=True)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(status_code=500, detail=f"删除文档失败: {exc}") from exc
+
+    return {
+        "code": 200,
+        "message": "文档删除成功",
+        "data": {"deleted": deleted},
     }
 
 
@@ -305,6 +401,28 @@ def _safe_filename(filename: str) -> str:
 def _save_upload_file(path: Path, content: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)
+
+
+def _uploaded_file_path(file_path: str, *, uploads_dir: Path) -> Path:
+    return uploads_dir / Path(file_path).name
+
+
+def _make_outline_confirmation_service(session: Session) -> OutlineConfirmationService:
+    embedding_dimension = 768
+    return OutlineConfirmationService(
+        section_repository=SectionRepository(session),
+        document_unit_repository=DocumentUnitRepository(session),
+        chunk_repository=ChunkRepository(session),
+        embedding_repository=EmbeddingRepository(
+            session,
+            embedding_dimension=embedding_dimension,
+        ),
+        vector_index_builder=SQLiteVecIndexBuilder(
+            session=session,
+            embedding_dimension=embedding_dimension,
+        ),
+        chunk_size=1200,
+    )
 
 
 def _section_to_dict(section: Section) -> dict[str, Any]:

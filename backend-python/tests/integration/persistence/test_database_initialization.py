@@ -136,7 +136,73 @@ def test_successful_initialization_loads_sqlite_vec_and_creates_core_tables(tmp_
         "embedding_vectors",
         "chunk_embedding_index_entries",
         "chunk_embedding_vec",
+        "section_unit_links",
+        "chunk_section_links",
     }.issubset(table_names)
+
+
+def test_schema_creates_database_relationship_tables_with_constraints(tmp_path):
+    result = initialize_database(
+        data_dir=tmp_path / "data",
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+
+    with closing(sqlite3.connect(result.database_path)) as connection:
+        section_unit_columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(section_unit_links)")
+        }
+        chunk_section_columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(chunk_section_links)")
+        }
+        section_unit_foreign_keys = {
+            (row[3], row[2], row[4])
+            for row in connection.execute("PRAGMA foreign_key_list(section_unit_links)")
+        }
+        chunk_section_foreign_keys = {
+            (row[3], row[2], row[4])
+            for row in connection.execute("PRAGMA foreign_key_list(chunk_section_links)")
+        }
+        section_unit_unique_indexes = [
+            {
+                column[2]
+                for column in connection.execute(f"PRAGMA index_info({row[1]})")
+            }
+            for row in connection.execute("PRAGMA index_list(section_unit_links)")
+            if row[2]
+        ]
+        chunk_section_unique_indexes = [
+            {
+                column[2]
+                for column in connection.execute(f"PRAGMA index_info({row[1]})")
+            }
+            for row in connection.execute("PRAGMA index_list(chunk_section_links)")
+            if row[2]
+        ]
+
+    assert {
+        "id",
+        "section_id",
+        "document_unit_id",
+        "order_index",
+        "created_at",
+    }.issubset(section_unit_columns)
+    assert {"id", "chunk_id", "section_id", "created_at"}.issubset(
+        chunk_section_columns
+    )
+    assert {
+        ("section_id", "sections", "id"),
+        ("document_unit_id", "document_units", "id"),
+    }.issubset(section_unit_foreign_keys)
+    assert {
+        ("chunk_id", "chunks", "id"),
+        ("section_id", "sections", "id"),
+    }.issubset(chunk_section_foreign_keys)
+    assert {"section_id", "document_unit_id"} in section_unit_unique_indexes
+    assert {"section_id", "order_index"} in section_unit_unique_indexes
+    assert {"chunk_id", "section_id"} in chunk_section_unique_indexes
 
 
 def test_sqlite_vec_load_failure_fails_database_initialization(tmp_path):

@@ -9,7 +9,10 @@ import ResizableHandle from "../components/shared/ResizableHandle";
 import { analyzeSection, SectionAnalysisApiError } from "../api/analysisApi";
 import {
   confirmOutlineCandidate,
+  deleteDocument,
+  listDocumentSections,
   listDocuments,
+  regenerateDocumentOutline,
   uploadDocument,
   type OutlineCandidate,
   type PersistedDocument,
@@ -215,6 +218,7 @@ function WorkspacePage({
   const [selectedFileName, setSelectedFileName] = useState<string>("");
   const [latestUpload, setLatestUpload] = useState<UploadedDocument | null>(null);
   const [documentFiles, setDocumentFiles] = useState<FileItem[]>(initialFiles ?? []);
+  const [regeneratingOutline, setRegeneratingOutline] = useState(false);
 
   const [state, dispatch] = useReducer(workspaceReducer, {
     sections: initialSections, selectedSectionId: null, contentBlocks: initialContentBlocks,
@@ -332,7 +336,17 @@ function WorkspacePage({
     setSelectedFileId(fileId);
     setSelectedFileName(fileName);
     setLeftMode("sections");
-  }, []);
+    if (latestUpload?.documentId === fileId) return;
+    setLatestUpload(null);
+    if (initialFiles !== undefined) return;
+    listDocumentSections(fileId)
+      .then((sections) => {
+        dispatch({ type: "SET_SECTIONS", sections } as any);
+      })
+      .catch(() => {
+        dispatch({ type: "SET_SECTIONS", sections: [] } as any);
+      });
+  }, [initialFiles, latestUpload]);
 
   const handleUploadFile = useCallback(async (file: File): Promise<FileItem> => {
     const upload = await uploadDocument(file);
@@ -367,6 +381,35 @@ function WorkspacePage({
         dispatch({ type: "SET_ANALYSIS_ERROR", message: "大纲确认失败" } as any);
       });
   }, [latestUpload]);
+
+  const handleDeleteFile = useCallback(async (fileId: string) => {
+    if (initialFiles !== undefined) {
+      setDocumentFiles((currentFiles) => currentFiles.filter((file) => file.id !== fileId));
+      return;
+    }
+    await deleteDocument(fileId);
+    setDocumentFiles((currentFiles) => currentFiles.filter((file) => file.id !== fileId));
+    if (selectedFileId === fileId) {
+      setSelectedFileId(null);
+      setSelectedFileName("");
+      setLatestUpload(null);
+      setLeftMode("files");
+      dispatch({ type: "SET_SECTIONS", sections: [] } as any);
+    }
+  }, [initialFiles, selectedFileId]);
+
+  const handleRegenerateOutline = useCallback(() => {
+    if (!selectedFileId || regeneratingOutline) return;
+    setRegeneratingOutline(true);
+    regenerateDocumentOutline(selectedFileId)
+      .then((result) => {
+        dispatch({ type: "SET_SECTIONS", sections: result.sections } as any);
+      })
+      .catch(() => {
+        dispatch({ type: "SET_ANALYSIS_ERROR", message: "重新生成大纲失败" } as any);
+      })
+      .finally(() => setRegeneratingOutline(false));
+  }, [regeneratingOutline, selectedFileId]);
 
   const handleBackToFiles = useCallback(() => {
     setLeftMode("files");
@@ -452,8 +495,10 @@ function WorkspacePage({
                       <FileManager
                         files={documentFiles}
                         folders={initialFolders}
+                        selectedFileId={selectedFileId}
                         onFileSelectWithName={handleFileSelect}
                         onUploadFile={handleUploadFile}
+                        onDeleteFile={handleDeleteFile}
                       />
                     </motion.div>
                   )}
@@ -462,6 +507,19 @@ function WorkspacePage({
                       transition={{ duration: 0.35, ease: [0.25, 0.1, 0.25, 1] }} className="absolute inset-0 bg-white/70">
                       <div className="flex h-full flex-col">
                         <OutlineCandidatePanel upload={latestUpload} onConfirm={handleConfirmCandidate} />
+                        {!latestUpload && (
+                          <div className="border-b border-black/5 px-3 py-2">
+                            <button
+                              type="button"
+                              aria-label="重新生成大纲"
+                              onClick={handleRegenerateOutline}
+                              disabled={regeneratingOutline}
+                              className="h-8 w-full rounded-md border border-black/10 bg-white/70 text-[12px] font-medium text-neutral-700 transition hover:bg-black/5 disabled:cursor-not-allowed disabled:text-neutral-400"
+                            >
+                              {regeneratingOutline ? "重新生成中..." : "重新生成大纲"}
+                            </button>
+                          </div>
+                        )}
                         <div className="min-h-0 flex-1">
                           <SectionTree sections={state.sections} selectedSectionId={state.selectedSectionId}
                             onSelect={handleSectionSelect} onToggle={togg} onBack={handleBackToFiles} title={selectedFileName} />

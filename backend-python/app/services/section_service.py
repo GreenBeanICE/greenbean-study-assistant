@@ -4,12 +4,16 @@ from uuid import NAMESPACE_URL, uuid5
 
 from app.entities import Chunk, DocumentRecord, Section
 from app.providers.base import AIProvider
+from app.repositories.relationship_repository import (
+    ChunkSectionLinkRepository,
+    SectionUnitLinkRepository,
+)
 from app.services.chunk_service import FixedLengthChunker
 
 
 AI_PROVIDER_NOT_CONFIGURED_REASON = "尚未配置 AI 模型服务"
 PDF_OUTLINE_UNAVAILABLE_REASON = "未检测到可用的 PDF 自带目录"
-SECTION_LINK_METADATA_FALLBACK = "metadata_fallback"
+SECTION_LINK_DATABASE_STATUS = "database_links"
 
 
 class OutlineCandidateValidationError(ValueError):
@@ -248,6 +252,8 @@ class OutlineConfirmationService:
         chunk_repository,
         embedding_repository=None,
         vector_index_builder=None,
+        section_unit_link_repository=None,
+        chunk_section_link_repository=None,
         chunk_size: int = 1200,
     ) -> None:
         self.section_repository = section_repository
@@ -255,6 +261,14 @@ class OutlineConfirmationService:
         self.chunk_repository = chunk_repository
         self.embedding_repository = embedding_repository
         self.vector_index_builder = vector_index_builder
+        self.section_unit_link_repository = (
+            section_unit_link_repository
+            or self._default_section_unit_link_repository()
+        )
+        self.chunk_section_link_repository = (
+            chunk_section_link_repository
+            or self._default_chunk_section_link_repository()
+        )
         self.chunker = FixedLengthChunker(chunk_size=chunk_size)
 
     def confirm(
@@ -278,6 +292,7 @@ class OutlineConfirmationService:
         }
         saved_sections: list[Section] = []
         chunks_by_id: dict[str, Chunk] = {}
+        chunk_section_ids: dict[str, set[str]] = {}
 
         for order, item in enumerate(candidate.get("sections", [])):
             start_page = int(item["start_page"])
@@ -300,14 +315,19 @@ class OutlineConfirmationService:
                 metadata_json={
                     "outline_source": source,
                     "candidate_temp_id": item["temp_id"],
-                    "document_unit_ids": [unit.id for unit in units],
-                    "section_unit_links_status": SECTION_LINK_METADATA_FALLBACK,
                 },
                 parser_name="OutlineConfirmationService",
                 parser_version="0.1",
                 external_id=item["temp_id"],
             )
             saved_sections.append(self.section_repository.save(section))
+            if self.section_unit_link_repository is not None:
+                for unit_order, unit in enumerate(units):
+                    self.section_unit_link_repository.save_link(
+                        section_id=section_id,
+                        document_unit_id=unit.id,
+                        order_index=unit_order,
+                    )
             for chunk in self.chunker.split_document_units(units):
                 chunk_id = self._stable_id(
                     "chunk",
@@ -315,23 +335,41 @@ class OutlineConfirmationService:
                     str(chunk.sequence_index),
                 )
                 metadata = dict(chunk.metadata_json or {})
-                section_ids = list(metadata.get("section_ids", []))
-                if section_id not in section_ids:
-                    section_ids.append(section_id)
-                metadata["section_ids"] = section_ids
                 metadata["outline_source"] = source
+                chunk_section_ids.setdefault(chunk_id, set()).add(section_id)
                 chunks_by_id[chunk_id] = chunk.model_copy(
                     update={"id": chunk_id, "metadata_json": metadata}
                 )
 
-        saved_chunks = [self.chunk_repository.save(chunk) for chunk in chunks_by_id.values()]
+        saved_chunks = []
+        for chunk in chunks_by_id.values():
+            saved_chunk = self.chunk_repository.save(chunk)
+            saved_chunks.append(saved_chunk)
+            if self.chunk_section_link_repository is not None:
+                for section_id in chunk_section_ids.get(chunk.id, set()):
+                    self.chunk_section_link_repository.save_link(
+                        chunk_id=chunk.id,
+                        section_id=section_id,
+                    )
         return {
             "sections": saved_sections,
             "chunks": saved_chunks,
-            "section_unit_links_status": SECTION_LINK_METADATA_FALLBACK,
+            "section_unit_links_status": SECTION_LINK_DATABASE_STATUS,
             "chunk_status": "created" if saved_chunks else "empty",
             "embedding_status": "unavailable",
         }
 
     def _stable_id(self, *parts: str) -> str:
         return str(uuid5(NAMESPACE_URL, ":".join(parts)))
+
+    def _default_section_unit_link_repository(self):
+        session = getattr(self.section_repository, "session", None)
+        if session is None:
+            return None
+        return SectionUnitLinkRepository(session)
+
+    def _default_chunk_section_link_repository(self):
+        session = getattr(self.chunk_repository, "session", None)
+        if session is None:
+            return None
+        return ChunkSectionLinkRepository(session)

@@ -19,6 +19,41 @@ from app.repositories.document_unit_repository import DocumentUnitRepository
 from app.repositories.section_repository import SectionRepository
 
 
+def _upload_text_pdf(client, text_two_pages_pdf_bytes, filename="text_two_pages.pdf"):
+    return client.post(
+        "/api/documents/upload",
+        files={
+            "file": (
+                filename,
+                text_two_pages_pdf_bytes,
+                "application/pdf",
+            )
+        },
+    )
+
+
+def _confirm_single_section(client, document_id: str, *, title: str, temp_id: str = "manual-1"):
+    candidate = {
+        "source": "pdf_outline",
+        "status": "available",
+        "sections": [
+            {
+                "temp_id": temp_id,
+                "title": title,
+                "level": 1,
+                "parent_temp_id": None,
+                "start_page": 1,
+                "end_page": 2,
+                "order_index": 0,
+            }
+        ],
+    }
+    return client.post(
+        f"/api/documents/{document_id}/outline/confirm",
+        json={"candidate": candidate},
+    )
+
+
 def load_test_sqlite_vec(connection: sqlite3.Connection) -> None:
     connection.create_function("vec_version", 0, lambda: "test-sqlite-vec")
 
@@ -236,13 +271,262 @@ def test_confirm_outline_endpoint_creates_formal_sections(
         second_data = second.json()["data"]
         assert first_data["sections"][0]["id"] == second_data["sections"][0]["id"]
         assert first_data["sections"][0]["title"] == "文本版 PDF 章节"
-        assert first_data["section_unit_links_status"] == "metadata_fallback"
+        assert first_data["section_unit_links_status"] == "database_links"
         assert first_data["chunk_status"] == "created"
 
         with session_factory() as session:
             sections = SectionRepository(session).list_by_document(document_id)
+            section_unit_link_count = session.connection().exec_driver_sql(
+                "SELECT COUNT(*) FROM section_unit_links WHERE section_id = ?",
+                (sections[0].id,),
+            ).scalar_one()
         assert len(sections) == 1
-        assert sections[0].metadata_json["document_unit_ids"]
+        assert "document_unit_ids" not in sections[0].metadata_json
+        assert section_unit_link_count == 2
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_list_document_sections_restores_confirmed_outline(
+    tmp_path,
+    text_two_pages_pdf_bytes,
+):
+    database_path = tmp_path / "list-sections-flow.sqlite3"
+    initialize_database(
+        database_path=database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+    engine = create_database_engine(
+        database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+    )
+    session_factory = create_session_factory(engine)
+
+    def override_db_session():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    apply_test_overrides(tmp_path, override_db_session)
+
+    try:
+        client = TestClient(app)
+        upload_response = _upload_text_pdf(client, text_two_pages_pdf_bytes)
+        document_id = upload_response.json()["data"]["document_id"]
+        confirm_response = _confirm_single_section(
+            client,
+            document_id,
+            title="已保存 AI 大纲章节",
+            temp_id="saved-1",
+        )
+        assert confirm_response.status_code == 200
+
+        response = client.get(f"/api/documents/{document_id}/sections")
+
+        assert response.status_code == 200
+        sections = response.json()["data"]["sections"]
+        assert sections == [
+            {
+                "id": confirm_response.json()["data"]["sections"][0]["id"],
+                "document_id": document_id,
+                "parent_section_id": None,
+                "title": "已保存 AI 大纲章节",
+                "level": 1,
+                "order_index": 0,
+                "start_page": 1,
+                "end_page": 2,
+                "metadata_json": {
+                    "outline_source": "pdf_outline",
+                    "candidate_temp_id": "saved-1",
+                },
+            }
+        ]
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_delete_document_removes_file_and_related_records(
+    tmp_path,
+    text_two_pages_pdf_bytes,
+):
+    database_path = tmp_path / "delete-document-flow.sqlite3"
+    initialize_database(
+        database_path=database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+    engine = create_database_engine(
+        database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+    )
+    session_factory = create_session_factory(engine)
+
+    def override_db_session():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    apply_test_overrides(tmp_path, override_db_session)
+
+    try:
+        client = TestClient(app)
+        upload_response = _upload_text_pdf(client, text_two_pages_pdf_bytes, "delete-me.pdf")
+        document_id = upload_response.json()["data"]["document_id"]
+        file_path = upload_response.json()["data"]["document_record"]["file_path"]
+        saved_path = tmp_path / "uploads" / Path(file_path).name
+        assert saved_path.is_file()
+        confirm_response = _confirm_single_section(
+            client,
+            document_id,
+            title="待删除章节",
+            temp_id="delete-1",
+        )
+        section_id = confirm_response.json()["data"]["sections"][0]["id"]
+        with session_factory() as session:
+            session.connection().exec_driver_sql(
+                """
+                INSERT INTO analysis_results(
+                    id, document_id, section_id, analysis_type, language,
+                    content_markdown, content_json, model_name, prompt_version,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, 'section', 'zh', 'old analysis', '{}', 'fake', 'v1', ?, ?)
+                """,
+                ("analysis-old", document_id, section_id, "2026-07-05T00:00:00+00:00", "2026-07-05T00:00:00+00:00"),
+            )
+            session.commit()
+
+        response = client.delete(f"/api/documents/{document_id}")
+
+        assert response.status_code == 200
+        assert response.json()["data"]["deleted"] is True
+        assert not saved_path.exists()
+        with session_factory() as session:
+            counts = {
+                table: session.connection().exec_driver_sql(
+                    f"SELECT COUNT(*) FROM {table}"
+                ).scalar_one()
+                for table in [
+                    "document_records",
+                    "document_units",
+                    "sections",
+                    "chunks",
+                    "embedding_vectors",
+                    "chunk_embedding_index_entries",
+                    "analysis_results",
+                ]
+            }
+        assert counts == {
+            "document_records": 0,
+            "document_units": 0,
+            "sections": 0,
+            "chunks": 0,
+            "embedding_vectors": 0,
+            "chunk_embedding_index_entries": 0,
+            "analysis_results": 0,
+        }
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_regenerate_ai_outline_replaces_old_sections_and_analysis(
+    monkeypatch,
+    tmp_path,
+    text_two_pages_pdf_bytes,
+):
+    database_path = tmp_path / "regenerate-outline-flow.sqlite3"
+    initialize_database(
+        database_path=database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+    engine = create_database_engine(
+        database_path,
+        sqlite_vec_loader=load_test_sqlite_vec,
+    )
+    session_factory = create_session_factory(engine)
+
+    class FakeOutlineProvider:
+        async def chat_completion(self, messages, **kwargs):
+            del messages, kwargs
+            return ChatResult(
+                json.dumps(
+                    {
+                        "sections": [
+                            {
+                                "temp_id": "regen-1",
+                                "title": "重新生成后的 AI 大纲",
+                                "level": 1,
+                                "parent_temp_id": None,
+                                "start_page": 1,
+                                "end_page": 2,
+                                "order_index": 0,
+                            }
+                        ]
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+    def override_db_session():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    apply_test_overrides(tmp_path, override_db_session)
+    monkeypatch.setattr(ProviderRegistry, "get_active", lambda role: FakeOutlineProvider())
+
+    try:
+        client = TestClient(app)
+        upload_response = _upload_text_pdf(client, text_two_pages_pdf_bytes)
+        document_id = upload_response.json()["data"]["document_id"]
+        confirm_response = _confirm_single_section(
+            client,
+            document_id,
+            title="旧 AI 大纲",
+            temp_id="old-1",
+        )
+        old_section_id = confirm_response.json()["data"]["sections"][0]["id"]
+        with session_factory() as session:
+            session.connection().exec_driver_sql(
+                """
+                INSERT INTO analysis_results(
+                    id, document_id, section_id, analysis_type, language,
+                    content_markdown, content_json, model_name, prompt_version,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, 'section', 'zh', 'old analysis', '{}', 'fake', 'v1', ?, ?)
+                """,
+                ("analysis-old", document_id, old_section_id, "2026-07-05T00:00:00+00:00", "2026-07-05T00:00:00+00:00"),
+            )
+            session.commit()
+
+        response = client.post(f"/api/documents/{document_id}/outline/regenerate")
+
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["sections"][0]["title"] == "重新生成后的 AI 大纲"
+        assert data["replaced"] is True
+        with session_factory() as session:
+            section_titles = [
+                section.title for section in SectionRepository(session).list_by_document(document_id)
+            ]
+            analysis_count = session.connection().exec_driver_sql(
+                "SELECT COUNT(*) FROM analysis_results WHERE document_id = ?",
+                (document_id,),
+            ).scalar_one()
+        assert section_titles == ["重新生成后的 AI 大纲"]
+        assert analysis_count == 0
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

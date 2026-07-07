@@ -71,6 +71,28 @@ class FakeChunkRepository:
         return chunk
 
 
+class FakeSectionUnitLinkRepository:
+    def __init__(self):
+        self.saved = []
+
+    def save_link(self, *, section_id, document_unit_id, order_index):
+        self.saved.append(
+            {
+                "section_id": section_id,
+                "document_unit_id": document_unit_id,
+                "order_index": order_index,
+            }
+        )
+
+
+class FakeChunkSectionLinkRepository:
+    def __init__(self):
+        self.saved = []
+
+    def save_link(self, *, chunk_id, section_id):
+        self.saved.append({"chunk_id": chunk_id, "section_id": section_id})
+
+
 class FakeChatProvider:
     async def chat_completion(self, **_kwargs):
         return ChatResult(
@@ -215,12 +237,16 @@ def test_confirm_outline_creates_idempotent_sections_and_traceable_chunks():
     ]
     section_repository = FakeSectionRepository()
     chunk_repository = FakeChunkRepository()
+    section_unit_link_repository = FakeSectionUnitLinkRepository()
+    chunk_section_link_repository = FakeChunkSectionLinkRepository()
     service = OutlineConfirmationService(
         section_repository=section_repository,
         document_unit_repository=FakeDocumentUnitRepository(units),
         chunk_repository=chunk_repository,
         embedding_repository=None,
         vector_index_builder=None,
+        section_unit_link_repository=section_unit_link_repository,
+        chunk_section_link_repository=chunk_section_link_repository,
         chunk_size=3,
     )
     candidate = {
@@ -254,11 +280,18 @@ def test_confirm_outline_creates_idempotent_sections_and_traceable_chunks():
     assert len(section_repository.saved) == 1
     section = first["sections"][0]
     assert section.metadata_json["outline_source"] == "pdf_outline"
-    assert section.metadata_json["document_unit_ids"] == ["unit-1", "unit-2"]
-    assert first["section_unit_links_status"] == "metadata_fallback"
+    assert "document_unit_ids" not in section.metadata_json
+    assert "section_unit_links_status" not in section.metadata_json
+    assert section_unit_link_repository.saved == [
+        {"section_id": section.id, "document_unit_id": "unit-1", "order_index": 0},
+        {"section_id": section.id, "document_unit_id": "unit-2", "order_index": 1},
+        {"section_id": section.id, "document_unit_id": "unit-1", "order_index": 0},
+        {"section_id": section.id, "document_unit_id": "unit-2", "order_index": 1},
+    ]
     assert first["embedding_status"] == "unavailable"
     assert chunk_repository.saved
-    assert all(
-        chunk.metadata_json["section_ids"] == [section.id]
-        for chunk in chunk_repository.saved.values()
-    )
+    assert all("section_ids" not in chunk.metadata_json for chunk in chunk_repository.saved.values())
+    assert {
+        (link["chunk_id"], link["section_id"])
+        for link in chunk_section_link_repository.saved
+    } == {(chunk.id, section.id) for chunk in chunk_repository.saved.values()}

@@ -38,6 +38,18 @@ class DocumentUnitRepository:
             return None
         return self._to_entity(model)
 
+    def list_by_document(self, document_id: str) -> list[DocumentUnit]:
+        rows = (
+            self.session.execute(
+                select(DocumentUnitModel)
+                .where(DocumentUnitModel.document_id == document_id)
+                .order_by(DocumentUnitModel.sequence_index)
+            )
+            .scalars()
+            .all()
+        )
+        return [self._to_entity(model) for model in rows]
+
     def list_by_document_and_page_range(
         self,
         *,

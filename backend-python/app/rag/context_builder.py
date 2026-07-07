@@ -30,6 +30,11 @@ class DocumentUnitRepositoryProtocol(Protocol):
         """读取文档指定页码范围内的内容单元。"""
 
 
+class SectionUnitLinkRepositoryProtocol(Protocol):
+    def list_document_units_by_section(self, section_id: str) -> list[DocumentUnit]:
+        """按章节关联关系读取内容单元。"""
+
+
 @dataclass(frozen=True)
 class SectionContextUnit:
     """小节上下文中的单个内容单元。"""
@@ -62,9 +67,11 @@ class SectionContextBuilder:
         *,
         section_repository: SectionRepositoryProtocol,
         document_unit_repository: DocumentUnitRepositoryProtocol,
+        section_unit_link_repository: SectionUnitLinkRepositoryProtocol,
     ) -> None:
         self.section_repository = section_repository
         self.document_unit_repository = document_unit_repository
+        self.section_unit_link_repository = section_unit_link_repository
 
     def build_for_section(self, section_id: str) -> SectionContext:
         section = self.section_repository.get_by_id(section_id)
@@ -78,10 +85,8 @@ class SectionContextBuilder:
                 f"Section page range is missing or invalid: {section_id}"
             )
 
-        document_units = self.document_unit_repository.list_by_document_and_page_range(
-            document_id=section.document_id,
-            start_page=start_page,
-            end_page=end_page,
+        document_units = self.section_unit_link_repository.list_document_units_by_section(
+            section.id
         )
         context_units = [
             SectionContextUnit(
