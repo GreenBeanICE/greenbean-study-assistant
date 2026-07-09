@@ -44,7 +44,9 @@ export type WorkspaceAction =
   | { type: "SET_LEFT_WIDTH"; width: number }
   | { type: "SET_RIGHT_WIDTH"; width: number }
   | { type: "SET_LANG_DATA"; sections: SectionNode[]; contentBlocks: ContentBlock[] }
-  | { type: "SET_DOC_TITLE"; title: string };
+  | { type: "SET_DOC_TITLE"; title: string }
+  | { type: "SET_SECTIONS"; sections: SectionNode[] }
+  | { type: "SET_CONTENT_BLOCKS"; blocks: ContentBlock[] };
 
 export interface SectionTreeProps {
   sections: SectionNode[];

@@ -235,7 +235,7 @@ function DocumentViewer({
   const filteredBlocks = selectedSectionId
     ? contentBlocks.filter((block) => block.sectionId === selectedSectionId)
     : [];
-  const showEmptyState = !selectedSectionId;
+  const showEmptyState = !selectedSectionId || (selectedSectionId && filteredBlocks.length === 0);
 
   // 监听选中变化，同步 hasSelection 状态用于工具栏按钮启用
   const [hasSelection, setHasSelection] = useState(false);

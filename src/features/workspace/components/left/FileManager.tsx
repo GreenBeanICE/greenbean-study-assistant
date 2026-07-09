@@ -35,6 +35,10 @@ export interface FileManagerProps {
   onFileSelect?: (fileId: string) => void;
   /** 选中文件后的回调，返回文件名 */
   onFileSelectWithName?: (fileId: string, fileName: string) => void;
+  /** ⭐ 用户上传了真实文件，传入文件对象 + 分配的 fileId + 文件名 */
+  onFileUpload?: (file: File, fileId: string, fileName: string) => void;
+  onFileMove?: (fileId: string, toCategory: string) => void;
+  onFileDelete?: (fileId: string) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -90,6 +94,9 @@ export default function FileManager({
   selectedFileId,
   onFileSelect,
   onFileSelectWithName,
+  onFileUpload,
+  onFileMove,
+  onFileDelete,
 }: FileManagerProps) {
   const [lang, _setLang] = useState("zh");
 
@@ -144,12 +151,13 @@ export default function FileManager({
     return file?.category;
   }, [allFiles]);
 
-  /** 上传文件 */
+  /** ⭐ 上传文件：添加到列表 + 通知父组件传入真实文件 */
   const handleUpload = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      const newId = uid();
       const newFile: FileItem = {
-        id: uid(),
+        id: newId,
         name: file.name,
         type: (file.name.split('.').pop()?.toUpperCase() as FileType) || "PDF",
         category: "",
@@ -158,9 +166,13 @@ export default function FileManager({
         status: "pending",
       };
       setInternalFiles((prev) => [newFile, ...prev]);
+      // ⭐ 通知父组件立即处理这个文件（传入 File 对象 + 分配的 ID + 文件名）
+      onFileUpload?.(file, newId, file.name);
+      // ⭐ 自动触发文件选中，让父组件处理
+      onFileSelectWithName?.(newId, file.name);
     }
     (e.target as HTMLInputElement).value = "";
-  }, []);
+  }, [onFileUpload, onFileSelectWithName]);
 
   /** 右键打开菜单 */
   const handleContextMenu = useCallback((e: React.MouseEvent, fileId: string) => {
@@ -175,8 +187,9 @@ export default function FileManager({
   /** 删除文件 */
   const handleDelete = useCallback((fileId: string) => {
     setInternalFiles((prev) => prev.filter((f) => f.id !== fileId));
+    onFileDelete?.(fileId);
     closeContextMenu();
-  }, [closeContextMenu]);
+  }, [closeContextMenu, onFileDelete]);
 
   /** 开始重命名 */
   const handleStartRename = useCallback((fileId: string) => {
@@ -203,8 +216,9 @@ export default function FileManager({
     setInternalFiles((prev) => prev.map((f) =>
       f.id === fileId ? { ...f, category: toCategory } : f
     ));
+    onFileMove?.(fileId, toCategory);
     closeContextMenu();
-  }, [closeContextMenu]);
+  }, [closeContextMenu, onFileMove]);
 
   /** 点击文件 */
   const handleFileClick = useCallback((fileId: string, fileName: string) => {
