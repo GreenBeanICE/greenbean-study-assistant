@@ -478,6 +478,40 @@ describe("DocumentViewer", () => {
     expect(onShowSources).toHaveBeenCalled();
   });
 
+  it("顶部工具栏显示原文按钮会传递当前章节的来源引用", () => {
+    const onShowSources = vi.fn();
+
+    render(
+      <DocumentViewer
+        {...defaultProps}
+        selectedSectionId="ch1-1"
+        onShowSources={onShowSources}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "显示原文" }));
+
+    expect(onShowSources).toHaveBeenCalledWith([
+      {
+        id: "c-sample-1",
+        page: 1,
+        documentUnitId: "unit-1",
+        chunkId: "chunk-1",
+        sourceText: "AI技术发展迅速。",
+        startChar: 0,
+        endChar: 8,
+      },
+    ]);
+  });
+
+  it("当前章节没有来源引用时顶部显示原文按钮禁用", () => {
+    render(<DocumentViewer {...defaultProps} selectedSectionId="ch2-1" />);
+
+    const sourceButton = screen.getByRole("button", { name: "显示原文" }) as HTMLButtonElement;
+
+    expect(sourceButton.disabled).toBe(true);
+  });
+
   it("SelectionMenu 点击 backdrop 触发 onShowSelectionMenu(false)", () => {
     const onShowSelectionMenu = vi.fn();
     render(

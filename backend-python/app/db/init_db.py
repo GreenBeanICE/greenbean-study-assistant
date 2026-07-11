@@ -192,7 +192,8 @@ def _create_schema(connection: sqlite3.Connection, embedding_dimension: int) -> 
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             FOREIGN KEY (document_id) REFERENCES document_records(id),
-            FOREIGN KEY (section_id) REFERENCES sections(id)
+            FOREIGN KEY (section_id) REFERENCES sections(id),
+            UNIQUE (document_id, section_id, analysis_type, language)
         );
 
         CREATE TABLE IF NOT EXISTS chat_sessions (

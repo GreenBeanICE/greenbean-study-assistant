@@ -205,6 +205,31 @@ def test_schema_creates_database_relationship_tables_with_constraints(tmp_path):
     assert {"chunk_id", "section_id"} in chunk_section_unique_indexes
 
 
+def test_schema_creates_analysis_result_business_unique_constraint(tmp_path):
+    result = initialize_database(
+        data_dir=tmp_path / "data",
+        sqlite_vec_loader=load_test_sqlite_vec,
+        embedding_dimension=8,
+    )
+
+    with closing(sqlite3.connect(result.database_path)) as connection:
+        analysis_unique_indexes = [
+            {
+                column[2]
+                for column in connection.execute(f"PRAGMA index_info({row[1]})")
+            }
+            for row in connection.execute("PRAGMA index_list(analysis_results)")
+            if row[2]
+        ]
+
+    assert {
+        "document_id",
+        "section_id",
+        "analysis_type",
+        "language",
+    } in analysis_unique_indexes
+
+
 def test_sqlite_vec_load_failure_fails_database_initialization(tmp_path):
     with pytest.raises(SQLiteVecInitializationError, match="sqlite-vec"):
         initialize_database(

@@ -33,6 +33,8 @@ type WorkspacePageInitialDataProps = WorkspacePageProps & {
   initialDocumentTitle?: string;
 };
 
+const DEFAULT_RIGHT_PANEL_WIDTH = 302;
+
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case "SELECT_SECTION": return { ...state, selectedSectionId: action.sectionId };
@@ -76,12 +78,19 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         rightPanelMode: "sources",
         rightCollapsed: false,
+        rightPanelWidth: state.rightPanelWidth || DEFAULT_RIGHT_PANEL_WIDTH,
         activeSourceCitations: action.citations,
         showSelectionMenu: false,
         currentSelection: null,
         selectionMenuPos: null,
       };
-    case "SHOW_CHAT": return { ...state, rightPanelMode: "chat", rightCollapsed: false };
+    case "SHOW_CHAT":
+      return {
+        ...state,
+        rightPanelMode: "chat",
+        rightCollapsed: false,
+        rightPanelWidth: state.rightPanelWidth || DEFAULT_RIGHT_PANEL_WIDTH,
+      };
     case "SET_SECTIONS": return { ...state, sections: action.sections, selectedSectionId: null, sectionAnalysisStatuses: {} };
     case "SET_SECTION_ANALYSIS":
       return {
@@ -115,7 +124,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "SET_LOADING": return { ...state, loading: action.loading };
     case "SET_TOKEN_USAGE": return { ...state, tokenUsage: action.usage };
     case "TOGGLE_LEFT_PANEL": return { ...state, leftCollapsed: !state.leftCollapsed };
-    case "TOGGLE_RIGHT_PANEL": return { ...state, rightCollapsed: !state.rightCollapsed, rightPanelWidth: state.rightCollapsed ? state.rightPanelWidth || 302 : 0 };
+    case "TOGGLE_RIGHT_PANEL": return { ...state, rightCollapsed: !state.rightCollapsed, rightPanelWidth: state.rightCollapsed ? state.rightPanelWidth || DEFAULT_RIGHT_PANEL_WIDTH : 0 };
     case "SET_LEFT_WIDTH": return { ...state, leftPanelWidth: Math.max(160, Math.min(302, action.width)) };
     case "SET_RIGHT_WIDTH": {
       const w = Math.min(340, Math.max(189, action.width));
@@ -246,7 +255,7 @@ function WorkspacePage({
   initialDocumentTitle = "",
 }: WorkspacePageInitialDataProps) {
   const rightDragRef = useRef(false);
-  const rightWidthRef = useRef(302);
+  const rightWidthRef = useRef(DEFAULT_RIGHT_PANEL_WIDTH);
   const rightDragClientXRef = useRef(0);
 
   const [leftMode, setLeftMode] = useState<"files" | "sections" | null>("files");
@@ -263,7 +272,7 @@ function WorkspacePage({
     selectionMenuPos: null, quotedText: null, rightPanelMode: "chat",
     sourcePages: initialSourcePages, activeSourceCitations: [], tokenUsage: 0,
     leftCollapsed: false, rightCollapsed: false,
-    leftPanelWidth: 256, rightPanelWidth: 302, documentTitle: initialDocumentTitle,
+    leftPanelWidth: 256, rightPanelWidth: DEFAULT_RIGHT_PANEL_WIDTH, documentTitle: initialDocumentTitle,
     analysisError: null,
     sectionAnalysisStatuses: {},
   });
@@ -331,6 +340,10 @@ function WorkspacePage({
 
   const toggleRightPanel = useCallback(() => {
     dispatch({ type: "TOGGLE_RIGHT_PANEL" } as any);
+  }, []);
+
+  const showChatPanel = useCallback(() => {
+    dispatch({ type: "SHOW_CHAT" } as any);
   }, []);
 
   // Close on mouseup when at minimum width and cursor near window right edge, or when below threshold
@@ -505,6 +518,13 @@ function WorkspacePage({
   const selectedSectionStatus = state.selectedSectionId
     ? sectionAnalysisStatuses[state.selectedSectionId] ?? "pending"
     : "pending";
+  const isSourcePanelOpen = !state.rightCollapsed && state.rightPanelMode === "sources";
+  const isChatPanelOpen = !state.rightCollapsed && state.rightPanelMode === "chat";
+  const chatButtonTitle = state.rightCollapsed
+    ? "展开AI聊天"
+    : isSourcePanelOpen
+      ? "切换到AI聊天"
+      : "收起AI聊天";
 
   return (
     <motion.div
@@ -528,9 +548,9 @@ function WorkspacePage({
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><line x1="8" y1="6" x2="21" y2="6" /><line x1="8" y1="12" x2="21" y2="12" /><line x1="8" y1="18" x2="21" y2="18" /><line x1="3" y1="6" x2="3.01" y2="6" /><line x1="3" y1="12" x2="3.01" y2="12" /><line x1="3" y1="18" x2="3.01" y2="18" /></svg>
               </button>
             )}
-            <button onClick={toggleRightPanel}
-              className={`cursor-pointer w-9 h-9 rounded-lg flex items-center justify-center transition-all ${!state.rightCollapsed ? "bg-black/10 text-neutral-700" : "text-neutral-400 hover:bg-black/10"}`}
-              title={state.rightCollapsed ? "展开AI聊天" : "收起AI聊天"}>
+            <button onClick={isSourcePanelOpen ? showChatPanel : toggleRightPanel}
+              className={`cursor-pointer w-9 h-9 rounded-lg flex items-center justify-center transition-all ${isChatPanelOpen ? "bg-black/10 text-neutral-700" : "text-neutral-400 hover:bg-black/10"}`}
+              title={chatButtonTitle}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                 <path d="M12 2a7 7 0 0 0-7 7c0 2.4 1.2 4.5 3 5.7V17h8v-2.3c1.8-1.3 3-3.4 3-5.7a7 7 0 0 0-7-7z" />
                 <line x1="9" y1="17" x2="15" y2="17" /><line x1="10" y1="20" x2="14" y2="20" />

@@ -116,6 +116,9 @@ class ChunkSectionLinkModel(Base):
 
 class AnalysisResultModel(Base):
     __tablename__ = "analysis_results"
+    __table_args__ = (
+        UniqueConstraint("document_id", "section_id", "analysis_type", "language"),
+    )
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     document_id: Mapped[str] = mapped_column(

@@ -147,7 +147,7 @@ def test_analysis_result_repository_updates_existing_section_analysis(session_fa
         language="zh",
         content_markdown="重新解析后的内容",
         content_json={"version": 2},
-        prompt_version="section-analysis-v1",
+        prompt_version="section-analysis-v2",
     )
 
     with session_factory() as session:
@@ -171,6 +171,7 @@ def test_analysis_result_repository_updates_existing_section_analysis(session_fa
     assert saved.id == first_result.id
     assert persisted.content_markdown == "重新解析后的内容"
     assert persisted.content_json == {"version": 2}
+    assert persisted.prompt_version == "section-analysis-v2"
 
 
 def test_embedding_repository_saves_chunk_embedding_and_traces_to_document_unit(session_factory):

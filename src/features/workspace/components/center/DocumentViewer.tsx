@@ -391,13 +391,22 @@ function DocumentViewer({
     }
   };
 
+  const sectionCitations = Array.from(
+    filteredBlocks.reduce((unique, block) => {
+      (block.lines ?? []).forEach((line) => {
+        (line.citations ?? []).forEach((citation) => unique.set(citation.id, citation));
+      });
+      return unique;
+    }, new Map<string, SourceCitation>()).values(),
+  );
   const selectionCitations = getSelectionCitations();
   const showSelectionMenuVisible = showSelectionMenu && selectionMenuPos && selectionCitations.length > 0;
+  const hasSectionSources = sectionCitations.length > 0;
 
   return (
     <div className="flex flex-col h-full">
       {/* 顶部栏：文档解析永远横向排列且保证最小显示宽度，按钮必要时移至第二行 */}
-      <div className="flex flex-wrap items-center px-4 py-2 border-b border-black/5 bg-white/50 gap-x-1">
+      <div className="relative z-20 flex flex-wrap items-center px-4 py-2 border-b border-black/5 bg-white/50 gap-x-1">
         <h2 className="text-sm font-semibold text-neutral-700 tracking-tight whitespace-nowrap flex-shrink-0">文档解析</h2>
         <div className="flex items-center gap-1.5 flex-shrink-0 ml-auto">
           {showReanalyzeButton && (
@@ -418,6 +427,25 @@ function DocumentViewer({
               <RegenerateIcon spinning={isReanalyzing} />
             </button>
           )}
+          <button
+            type="button"
+            aria-label="显示原文"
+            title="显示原文"
+            onClick={() => onShowSources(sectionCitations)}
+            disabled={!hasSectionSources}
+            className={`flex h-7 w-7 items-center justify-center rounded-md transition ${
+              hasSectionSources
+                ? "cursor-pointer text-neutral-500 hover:bg-black/10 hover:text-neutral-800"
+                : "cursor-not-allowed bg-neutral-100 text-neutral-400"
+            }`}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <path d="M14 2v6h6" />
+              <path d="M8 13h8" />
+              <path d="M8 17h5" />
+            </svg>
+          </button>
           <button onClick={handleDownload}
             className="cursor-pointer w-7 h-7 rounded-md flex items-center justify-center hover:bg-black/10 text-neutral-400 transition"
             title="下载">

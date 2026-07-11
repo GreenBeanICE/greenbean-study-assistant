@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import SourcePanel from "./SourcePanel";
 import type { SourceCitation, SourcePage } from "../../../../types/section";
 
@@ -70,5 +70,26 @@ describe("SourcePanel", () => {
     render(<SourcePanel sourcePages={[]} activeCitations={[]} />);
 
     expect(screen.getByText("选择解析文本后右键显示来源")).toBeDefined();
+  });
+
+  it("支持缩放原文内容并重置比例", () => {
+    render(<SourcePanel sourcePages={sourcePages} activeCitations={citations} />);
+
+    const sourceText = screen.getByTestId("source-page-text-unit-1");
+
+    expect(screen.getByText("100%")).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: "放大原文" }));
+    expect(screen.getByText("110%")).toBeDefined();
+    expect(sourceText.style.fontSize).toBe("15.4px");
+
+    fireEvent.click(screen.getByRole("button", { name: "缩小原文" }));
+    expect(screen.getByText("100%")).toBeDefined();
+    expect(sourceText.style.fontSize).toBe("14px");
+
+    fireEvent.click(screen.getByRole("button", { name: "放大原文" }));
+    fireEvent.click(screen.getByRole("button", { name: "重置原文缩放" }));
+    expect(screen.getByText("100%")).toBeDefined();
+    expect(sourceText.style.fontSize).toBe("14px");
   });
 });

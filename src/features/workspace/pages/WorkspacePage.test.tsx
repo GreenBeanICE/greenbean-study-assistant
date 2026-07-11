@@ -855,6 +855,23 @@ describe("WorkspacePage", () => {
     expect(document.querySelectorAll("[data-source-highlight='true']").length).toBeGreaterThanOrEqual(1);
   });
 
+  it("从文档解析顶部打开原文后，Chat 按钮切回 AI Chat", () => {
+    renderLegacyWorkspace();
+
+    selectLegacyCourseFile();
+    fireEvent.click(screen.getByText((content) => content.includes("1.1 背景介绍")));
+
+    fireEvent.click(screen.getByRole("button", { name: "显示原文" }));
+
+    expect(screen.getByText("文字版 PDF 来源")).toBeDefined();
+    expect(screen.getByTitle("切换到AI聊天")).toBeDefined();
+
+    fireEvent.click(screen.getByTitle("切换到AI聊天"));
+
+    expect(screen.getByText("AI 助手")).toBeDefined();
+    expect(screen.getByTitle("收起AI聊天")).toBeDefined();
+  });
+
   it("已有解析内容的小节左侧显示完成标记", () => {
     renderLegacyWorkspace();
 
@@ -1485,6 +1502,21 @@ describe("workspaceReducer", () => {
     const s2 = createTestState(); s2.rightCollapsed = true;
     const r2 = workspaceReducer(s2, { type: "TOGGLE_RIGHT_PANEL" });
     expect(r2.rightCollapsed).toBe(false); expect(r2.rightPanelWidth).toBe(302);
+  });
+
+  it("SHOW_SOURCES restores right panel width after it was collapsed", () => {
+    const s = createTestState();
+    s.rightCollapsed = true;
+    s.rightPanelWidth = 0;
+
+    const result = workspaceReducer(s, {
+      type: "SHOW_SOURCES",
+      citations: [],
+    });
+
+    expect(result.rightCollapsed).toBe(false);
+    expect(result.rightPanelWidth).toBe(302);
+    expect(result.rightPanelMode).toBe("sources");
   });
 
   it("SET_LEFT_WIDTH clamps 160-302", () => {
