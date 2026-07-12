@@ -50,6 +50,8 @@ export type WorkspaceAction =
   | { type: "CLEAR_QUOTE" }
   | { type: "SHOW_SOURCES"; citations: SourceCitation[] }
   | { type: "SHOW_CHAT" }
+  | { type: "CLEAR_DOCUMENT" }
+  | { type: "RESTORE_DOCUMENT"; sections: SectionNode[]; contentBlocks: ContentBlock[]; sourcePages: SourcePage[] }
   | { type: "SET_SECTION_ANALYSIS"; sectionId: string; contentBlock: ContentBlock; sourcePages: SourcePage[] }
   | { type: "SET_SECTIONS"; sections: SectionNode[] }
   | { type: "SET_ANALYSIS_ERROR"; message: string | null }

@@ -1,8 +1,37 @@
 import React from "react";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import SourcePanel from "./SourcePanel";
 import type { SourceCitation, SourcePage } from "../../../../types/section";
+
+const { getSourceDocumentDescriptor, resolveSourceLocators } = vi.hoisted(() => ({
+  getSourceDocumentDescriptor: vi.fn(),
+  resolveSourceLocators: vi.fn(),
+}));
+
+vi.mock("../../../source/api/sourceApi", () => ({
+  getSourceDocumentDescriptor,
+  resolveSourceLocators,
+}));
+
+vi.mock("../../../source/components/PdfSourceViewer", () => ({
+  default: ({
+    documentUrl,
+    activeCitations,
+  }: {
+    documentUrl: string;
+    activeCitations: SourceCitation[];
+  }) => (
+    <div>
+      完整 PDF Viewer：{documentUrl}
+      <span>
+        {activeCitations
+          .map((citation) => `${citation.id}:${citation.locator?.kind ?? "unresolved"}`)
+          .join(",")}
+      </span>
+    </div>
+  ),
+}));
 
 vi.mock("framer-motion", () => ({
   motion: new Proxy(
@@ -53,6 +82,11 @@ const citations: SourceCitation[] = [
 ];
 
 describe("SourcePanel", () => {
+  beforeEach(() => {
+    getSourceDocumentDescriptor.mockReset();
+    resolveSourceLocators.mockReset();
+  });
+
   it("展示文字版 PDF 源文件并高亮多个来源", () => {
     render(<SourcePanel sourcePages={sourcePages} activeCitations={citations} />);
 
@@ -91,5 +125,86 @@ describe("SourcePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重置原文缩放" }));
     expect(screen.getByText("100%")).toBeDefined();
     expect(sourceText.style.fontSize).toBe("14px");
+  });
+
+  it("来源描述可用时切换到完整 PDF Viewer", async () => {
+    getSourceDocumentDescriptor.mockResolvedValueOnce({
+      documentId: "document-1",
+      fileType: "pdf",
+      renderKind: "pdf",
+      contentUrl: "/api/documents/document-1/content",
+      surfaceCount: 3,
+      version: "hash-1",
+    });
+    resolveSourceLocators.mockResolvedValueOnce(citations);
+
+    render(
+      <SourcePanel
+        documentId="document-1"
+        sourcePages={sourcePages}
+        activeCitations={citations}
+      />,
+    );
+
+    expect(await screen.findByText("PDF 原文")).toBeDefined();
+    expect(screen.getByText("完整 PDF Viewer：/api/documents/document-1/content")).toBeDefined();
+  });
+
+  it("PDF 来源可用时解析后端 locator 并交给 Viewer", async () => {
+    getSourceDocumentDescriptor.mockResolvedValueOnce({
+      documentId: "document-1",
+      fileType: "pdf",
+      renderKind: "pdf",
+      contentUrl: "/api/documents/document-1/content",
+      surfaceCount: 2,
+      version: "hash-1",
+    });
+    resolveSourceLocators.mockResolvedValueOnce([
+      {
+        ...citations[0],
+        page: 1,
+        startChar: 4,
+        endChar: 18,
+        locator: {
+          surfaceNumber: 1,
+          kind: "regions",
+          regions: [{ x: 0.1, y: 0.2, width: 0.4, height: 0.04 }],
+        },
+      },
+    ]);
+
+    render(
+      <SourcePanel
+        documentId="document-1"
+        sourcePages={sourcePages}
+        activeCitations={[citations[0]]}
+      />,
+    );
+
+    expect(await screen.findByText("c1:regions")).toBeDefined();
+    expect(resolveSourceLocators).toHaveBeenCalledWith("document-1", [citations[0]]);
+  });
+
+  it("locator 请求失败时保留 Viewer 的现有文字层回退", async () => {
+    getSourceDocumentDescriptor.mockResolvedValueOnce({
+      documentId: "document-1",
+      fileType: "pdf",
+      renderKind: "pdf",
+      contentUrl: "/api/documents/document-1/content",
+      surfaceCount: 2,
+      version: "hash-1",
+    });
+    resolveSourceLocators.mockRejectedValueOnce(new Error("locator unavailable"));
+
+    render(
+      <SourcePanel
+        documentId="document-1"
+        sourcePages={sourcePages}
+        activeCitations={[citations[0]]}
+      />,
+    );
+
+    expect(await screen.findByText("c1:unresolved")).toBeDefined();
+    await waitFor(() => expect(resolveSourceLocators).toHaveBeenCalledTimes(1));
   });
 });

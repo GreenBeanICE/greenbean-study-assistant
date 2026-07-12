@@ -6,7 +6,7 @@ import DocumentViewer from "../components/center/DocumentViewer";
 import ChatPanel from "../components/right/ChatPanel";
 import SourcePanel from "../components/right/SourcePanel";
 import ResizableHandle from "../components/shared/ResizableHandle";
-import { analyzeSection, SectionAnalysisApiError } from "../api/analysisApi";
+import { analyzeSection, listSavedSectionAnalyses } from "../api/analysisApi";
 import {
   confirmOutlineCandidate,
   deleteDocument,
@@ -22,6 +22,8 @@ import type { WorkspaceState, WorkspaceAction, WorkspacePageProps, TextFormatAct
 import type { SectionAnalysisStatus, SectionNode, ContentBlock, ContentLine, FootnoteReference, SourceCitation, SourcePage } from "../../../types/section";
 import type { ChatMessage } from "../../../types/chat";
 import type { FileItem, FileType, Folder } from "../components/left/FileManager";
+import { ApiError, normalizeApiError } from "../../../lib/apiError";
+import { useToast } from "../../../components/toast/ToastProvider";
 
 type WorkspacePageInitialDataProps = WorkspacePageProps & {
   initialFiles?: FileItem[];
@@ -34,6 +36,37 @@ type WorkspacePageInitialDataProps = WorkspacePageProps & {
 };
 
 const DEFAULT_RIGHT_PANEL_WIDTH = 302;
+const DOCUMENT_RESTORE_MAX_ATTEMPTS = 40;
+const DOCUMENT_RESTORE_RETRY_DELAY_MS = 250;
+
+function mergeSourcePages(...groups: SourcePage[][]): SourcePage[] {
+  const pagesByUnit = new Map<string, SourcePage>();
+  groups.flat().forEach((page) => pagesByUnit.set(page.documentUnitId, page));
+  return [...pagesByUnit.values()];
+}
+
+function waitForDocumentRestoreRetry(): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, DOCUMENT_RESTORE_RETRY_DELAY_MS));
+}
+
+async function listDocumentsWithStartupRetry(
+  isCancelled: () => boolean,
+): Promise<PersistedDocument[]> {
+  for (let attempt = 1; attempt <= DOCUMENT_RESTORE_MAX_ATTEMPTS; attempt += 1) {
+    if (isCancelled()) return [];
+    try {
+      return await listDocuments();
+    } catch (error) {
+      if (isCancelled()) return [];
+      const shouldRetry = error instanceof ApiError
+        && error.type === "network"
+        && attempt < DOCUMENT_RESTORE_MAX_ATTEMPTS;
+      if (!shouldRetry) throw error;
+      await waitForDocumentRestoreRetry();
+    }
+  }
+  return [];
+}
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
@@ -91,6 +124,38 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         rightCollapsed: false,
         rightPanelWidth: state.rightPanelWidth || DEFAULT_RIGHT_PANEL_WIDTH,
       };
+    case "CLEAR_DOCUMENT":
+      return {
+        ...state,
+        sections: [],
+        selectedSectionId: null,
+        contentBlocks: [],
+        footnotes: [],
+        expandedFootnoteId: null,
+        currentSelection: null,
+        showSelectionMenu: false,
+        selectionMenuPos: null,
+        quotedText: null,
+        sourcePages: [],
+        activeSourceCitations: [],
+        documentTitle: "",
+        analysisError: null,
+        sectionAnalysisStatuses: {},
+      };
+    case "RESTORE_DOCUMENT":
+      return {
+        ...state,
+        sections: action.sections,
+        selectedSectionId: null,
+        contentBlocks: action.contentBlocks,
+        sourcePages: action.sourcePages,
+        activeSourceCitations: [],
+        analysisError: null,
+        sectionAnalysisStatuses: action.contentBlocks.reduce<Record<string, SectionAnalysisStatus>>(
+          (statuses, block) => ({ ...statuses, [block.sectionId]: "parsed" }),
+          {},
+        ),
+      };
     case "SET_SECTIONS": return { ...state, sections: action.sections, selectedSectionId: null, sectionAnalysisStatuses: {} };
     case "SET_SECTION_ANALYSIS":
       return {
@@ -104,7 +169,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
           ...state.contentBlocks.filter((block) => block.sectionId !== action.sectionId),
           action.contentBlock,
         ],
-        sourcePages: action.sourcePages,
+        sourcePages: mergeSourcePages(state.sourcePages, action.sourcePages),
       };
     case "SET_ANALYSIS_ERROR": return { ...state, analysisError: action.message };
     case "SET_SECTION_ANALYSIS_STATUS":
@@ -254,6 +319,7 @@ function WorkspacePage({
   initialSourcePages = [],
   initialDocumentTitle = "",
 }: WorkspacePageInitialDataProps) {
+  const { error: showError } = useToast();
   const rightDragRef = useRef(false);
   const rightWidthRef = useRef(DEFAULT_RIGHT_PANEL_WIDTH);
   const rightDragClientXRef = useRef(0);
@@ -285,21 +351,22 @@ function WorkspacePage({
       return;
     }
     let cancelled = false;
-    listDocuments()
+    listDocumentsWithStartupRetry(() => cancelled)
       .then((documents) => {
         if (!cancelled) {
           setDocumentFiles(documents.map(fileItemFromPersistedDocument));
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled) {
           setDocumentFiles([]);
+          showError("文档列表加载失败", normalizeApiError(error).message);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [initialFiles]);
+  }, [initialFiles, showError]);
 
   const d = useCallback((s: string) => dispatch({ type: "SELECT_SECTION", sectionId: s } as any), []);
   const togg = useCallback((s: string) => dispatch({ type: "TOGGLE_SECTION_EXPAND", sectionId: s } as any), []);
@@ -389,14 +456,28 @@ function WorkspacePage({
     if (latestUpload?.documentId === fileId) return;
     setLatestUpload(null);
     if (initialFiles !== undefined) return;
-    listDocumentSections(fileId)
-      .then((sections) => {
-        dispatch({ type: "SET_SECTIONS", sections } as any);
+    Promise.all([
+      listDocumentSections(fileId),
+      listSavedSectionAnalyses(fileId).catch(() => []),
+    ])
+      .then(([sections, analyses]) => {
+        dispatch({
+          type: "RESTORE_DOCUMENT",
+          sections,
+          contentBlocks: analyses.map((analysis) => analysis.contentBlock),
+          sourcePages: mergeSourcePages(...analyses.map((analysis) => analysis.sourcePages)),
+        });
       })
-      .catch(() => {
-        dispatch({ type: "SET_SECTIONS", sections: [] } as any);
+      .catch((error: unknown) => {
+        dispatch({
+          type: "RESTORE_DOCUMENT",
+          sections: [],
+          contentBlocks: [],
+          sourcePages: [],
+        });
+        showError("文档加载失败", normalizeApiError(error).message);
       });
-  }, [initialFiles, latestUpload]);
+  }, [initialFiles, latestUpload, showError]);
 
   const handleUploadFile = useCallback(async (file: File): Promise<FileItem> => {
     const upload = await uploadDocument(file);
@@ -427,24 +508,22 @@ function WorkspacePage({
         dispatch({ type: "SET_SECTIONS", sections: result.sections } as any);
         setLatestUpload(null);
       })
-      .catch(() => {
-        dispatch({ type: "SET_ANALYSIS_ERROR", message: "大纲确认失败" } as any);
+      .catch((error: unknown) => {
+        showError("大纲确认失败", normalizeApiError(error).message);
       });
-  }, [latestUpload]);
+  }, [latestUpload, showError]);
 
   const handleDeleteFile = useCallback(async (fileId: string) => {
-    if (initialFiles !== undefined) {
-      setDocumentFiles((currentFiles) => currentFiles.filter((file) => file.id !== fileId));
-      return;
+    if (initialFiles === undefined) {
+      await deleteDocument(fileId);
     }
-    await deleteDocument(fileId);
     setDocumentFiles((currentFiles) => currentFiles.filter((file) => file.id !== fileId));
     if (selectedFileId === fileId) {
       setSelectedFileId(null);
       setSelectedFileName("");
       setLatestUpload(null);
       setLeftMode("files");
-      dispatch({ type: "SET_SECTIONS", sections: [] } as any);
+      dispatch({ type: "CLEAR_DOCUMENT" });
     }
   }, [initialFiles, selectedFileId]);
 
@@ -455,15 +534,14 @@ function WorkspacePage({
       .then((result) => {
         dispatch({ type: "SET_SECTIONS", sections: result.sections } as any);
       })
-      .catch(() => {
-        dispatch({ type: "SET_ANALYSIS_ERROR", message: "重新生成大纲失败" } as any);
+      .catch((error: unknown) => {
+        showError("重新生成大纲失败", normalizeApiError(error).message);
       })
       .finally(() => setRegeneratingOutline(false));
-  }, [regeneratingOutline, selectedFileId]);
+  }, [regeneratingOutline, selectedFileId, showError]);
 
   const handleBackToFiles = useCallback(() => {
     setLeftMode("files");
-    setSelectedFileId(null);
   }, []);
 
   const scrollToSectionBlock = useCallback((id: string) => {
@@ -486,14 +564,9 @@ function WorkspacePage({
       })
       .catch((error: unknown) => {
         dispatch({ type: "SET_SECTION_ANALYSIS_STATUS", sectionId: id, status: "pending" });
-        if (
-          error instanceof SectionAnalysisApiError &&
-          error.code === "AI_PROVIDER_NOT_CONFIGURED"
-        ) {
-          dispatch({ type: "SET_ANALYSIS_ERROR", message: "尚未配置 AI 模型服务" });
-        }
+        showError("小节解析失败", normalizeApiError(error).message);
       });
-  }, []);
+  }, [showError]);
 
   const handleSectionSelect = useCallback((id: string) => {
     d(id);
@@ -620,11 +693,6 @@ function WorkspacePage({
         {showLeftPanel && <ResizableHandle onResize={setLeftW} position="left" />}
 
         <main className="flex-1 min-w-0 min-h-0">
-          {state.analysisError && (
-            <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800 shadow-sm">
-              {state.analysisError}
-            </div>
-          )}
           <DocumentViewer contentBlocks={state.contentBlocks} selectedSectionId={state.selectedSectionId}
             selectedSectionStatus={selectedSectionStatus}
             footnotes={state.footnotes} expandedFootnoteId={state.expandedFootnoteId}
@@ -644,7 +712,11 @@ function WorkspacePage({
           {!state.rightCollapsed && (
             <div style={{ width: state.rightPanelWidth, maxWidth: "100%" }} className="h-full overflow-hidden relative">
               {state.rightPanelMode === "sources" ? (
-                <SourcePanel sourcePages={state.sourcePages} activeCitations={state.activeSourceCitations} />
+                <SourcePanel
+                  documentId={selectedFileId}
+                  sourcePages={state.sourcePages}
+                  activeCitations={state.activeSourceCitations}
+                />
               ) : (
                 <ChatPanel messages={state.chatMessages} input={state.chatInput} quotedText={state.quotedText} tokenUsage={state.tokenUsage}
                   onInputChange={ci} onSend={send} onClearQuote={cq} loading={state.loading} />

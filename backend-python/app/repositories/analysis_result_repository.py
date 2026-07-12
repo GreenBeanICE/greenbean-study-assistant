@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import AnalysisResultModel
 from app.entities import AnalysisResult
+from app.enums.analysis_type import AnalysisType
 from app.repositories.sqlite_helpers import datetime_value, enum_value, json_object, json_value
 
 
@@ -74,6 +75,24 @@ class AnalysisResultRepository:
         if model is None:
             return None
         return self._to_entity(model)
+
+    def list_section_analyses_by_document(
+        self,
+        document_id: str,
+        *,
+        language: str,
+    ) -> list[AnalysisResult]:
+        statement = (
+            select(AnalysisResultModel)
+            .where(
+                AnalysisResultModel.document_id == document_id,
+                AnalysisResultModel.section_id.is_not(None),
+                AnalysisResultModel.analysis_type == enum_value(AnalysisType.SECTION),
+                AnalysisResultModel.language == language,
+            )
+            .order_by(AnalysisResultModel.updated_at, AnalysisResultModel.id)
+        )
+        return [self._to_entity(model) for model in self.session.scalars(statement)]
 
     def _get_current_section_analysis(
         self,

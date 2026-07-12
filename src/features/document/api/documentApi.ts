@@ -1,5 +1,6 @@
 import type { SectionNode } from "../../../types/section";
 import { apiUrl } from "../../../lib/apiBase";
+import { apiFetch, createApiError } from "../../../lib/apiError";
 
 export type OutlineCandidateSource = "pdf_outline" | "llm_outline";
 export type OutlineCandidateStatus = "available" | "unavailable";
@@ -151,11 +152,11 @@ interface DeleteDocumentApiResponse {
 }
 
 export async function listDocuments(): Promise<PersistedDocument[]> {
-  const response = await fetch(apiUrl("/api/documents"), {
+  const response = await apiFetch(apiUrl("/api/documents"), {
     method: "GET",
   });
   if (!response.ok) {
-    throw new Error(`Document list failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as ListDocumentsApiResponse;
   return payload.data.documents.map((document) => ({
@@ -172,12 +173,12 @@ export async function listDocuments(): Promise<PersistedDocument[]> {
 export async function uploadDocument(file: File): Promise<UploadedDocument> {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch(apiUrl("/api/documents/upload"), {
+  const response = await apiFetch(apiUrl("/api/documents/upload"), {
     method: "POST",
     body: formData,
   });
   if (!response.ok) {
-    throw new Error(`Document upload failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as UploadApiResponse;
   return {
@@ -198,13 +199,13 @@ export async function confirmOutlineCandidate(
   documentId: string,
   candidate: OutlineCandidate,
 ): Promise<ConfirmOutlineResult> {
-  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/confirm`), {
+  const response = await apiFetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/confirm`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ candidate: toApiCandidate(candidate) }),
   });
   if (!response.ok) {
-    throw new Error(`Outline confirmation failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as ConfirmApiResponse;
   return {
@@ -216,22 +217,22 @@ export async function confirmOutlineCandidate(
 }
 
 export async function listDocumentSections(documentId: string): Promise<SectionNode[]> {
-  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/sections`), {
+  const response = await apiFetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/sections`), {
     method: "GET",
   });
   if (!response.ok) {
-    throw new Error(`Document sections failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as ListSectionsApiResponse;
   return toSectionTree(payload.data.sections);
 }
 
 export async function deleteDocument(documentId: string): Promise<DeleteDocumentResult> {
-  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}`), {
+  const response = await apiFetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}`), {
     method: "DELETE",
   });
   if (!response.ok) {
-    throw new Error(`Document delete failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as DeleteDocumentApiResponse;
   return { deleted: payload.data.deleted };
@@ -240,11 +241,11 @@ export async function deleteDocument(documentId: string): Promise<DeleteDocument
 export async function regenerateDocumentOutline(
   documentId: string,
 ): Promise<RegenerateOutlineResult> {
-  const response = await fetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/regenerate`), {
+  const response = await apiFetch(apiUrl(`/api/documents/${encodeURIComponent(documentId)}/outline/regenerate`), {
     method: "POST",
   });
   if (!response.ok) {
-    throw new Error(`Outline regeneration failed: ${response.status}`);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as RegenerateApiResponse;
   return {

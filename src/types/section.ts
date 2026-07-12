@@ -96,6 +96,24 @@ export interface TextSelection {
 }
 
 /** 解析句子的来源引用 */
+export interface SourceRegion {
+  /** 相对于页面表面的横坐标，范围 0～1 */
+  x: number;
+  /** 相对于页面表面的纵坐标，范围 0～1 */
+  y: number;
+  /** 相对于页面表面的宽度，范围 0～1 */
+  width: number;
+  /** 相对于页面表面的高度，范围 0～1 */
+  height: number;
+}
+
+export interface SourceLocator {
+  /** 格式无关的渲染表面序号，从 1 开始 */
+  surfaceNumber: number;
+  kind: "surface" | "regions";
+  regions?: SourceRegion[];
+}
+
 export interface SourceCitation {
   id: string;
   page: number | null;
@@ -104,6 +122,7 @@ export interface SourceCitation {
   sourceText: string;
   startChar: number;
   endChar: number;
+  locator?: SourceLocator;
 }
 
 /** 文字版 PDF 源文件页面 */

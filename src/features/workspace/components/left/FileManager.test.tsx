@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import FileManager, { type FileItem, type Folder } from "./FileManager";
+import { ToastProvider } from "../../../../components/toast/ToastProvider";
 
 const demoFolders: Folder[] = [
   { key: "course", label: "课程资料" },
@@ -138,7 +139,11 @@ describe("FileManager", () => {
 
   it("上传失败时显示错误提示", async () => {
     const onUploadFile = vi.fn().mockRejectedValue(new Error("后端服务未启动"));
-    render(<FileManager onUploadFile={onUploadFile} />);
+    render(
+      <ToastProvider>
+        <FileManager onUploadFile={onUploadFile} />
+      </ToastProvider>,
+    );
     const uploadLabel = screen.getByTitle("上传新文件");
     const fileInput = uploadLabel.querySelector('input[type="file"]') as HTMLInputElement;
     const file = new File(["dummy content"], "real-course.pdf", { type: "application/pdf" });
@@ -146,7 +151,8 @@ describe("FileManager", () => {
     fireEvent.change(fileInput);
 
     await waitFor(() => {
-      expect(screen.getByText("上传失败：后端服务未启动")).toBeDefined();
+      expect(screen.getByText("上传失败")).toBeDefined();
+      expect(screen.getByText("后端服务未启动")).toBeDefined();
     });
     expect(screen.queryByText("real-course.pdf")).toBeNull();
   });

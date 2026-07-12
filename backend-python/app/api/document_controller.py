@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
+from fastapi.responses import FileResponse
 from fastapi import status as http_status
 from sqlalchemy.orm import Session
 
@@ -29,6 +30,8 @@ from app.rag.page_index_builder import PageIndexBuilder
 from app.services.document_ingest_service import DocumentIngestService
 from app.services.document_lifecycle_service import DocumentLifecycleService
 from app.services.embedding_service import EmbeddingService
+from app.services.source_locator_service import SourceLocatorService
+from app.schemas.source_schema import SourceLocatorResolveRequest
 from app.services.section_service import (
     OutlineCandidateService,
     OutlineConfirmationService,
@@ -99,6 +102,90 @@ async def list_document_sections(
         "data": {
             "sections": [_section_to_dict(section) for section in sections],
         },
+    }
+
+
+@router.get("/{document_id}/content")
+def get_document_content(
+    document_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+):
+    """以内联方式返回受控 uploads 目录中的原始文档。"""
+
+    document = DocumentRepository(session).get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    file_path = _safe_uploaded_file_path(document.file_path, uploads_dir=uploads_dir)
+    if file_path is None or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Original document file not found")
+
+    media_type = "application/pdf" if document.file_type.value == "pdf" else None
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        filename=document.original_filename,
+        content_disposition_type="inline",
+    )
+
+
+@router.get("/{document_id}/source-view")
+def get_document_source_view(
+    document_id: str,
+    session: Annotated[Session, Depends(get_db_session)],
+):
+    """返回格式无关的原始文档查看描述。"""
+
+    document = DocumentRepository(session).get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    file_type = document.file_type.value
+    render_kind = "pdf" if file_type == "pdf" else "text"
+    return {
+        "code": 200,
+        "message": "文档来源视图获取成功",
+        "data": {
+            "document_id": document.id,
+            "file_type": file_type,
+            "render_kind": render_kind,
+            "content_url": f"/api/documents/{document.id}/content",
+            "surface_count": document.page_count,
+            "version": document.file_hash,
+        },
+    }
+
+
+@router.post("/{document_id}/source-locators/resolve")
+def resolve_document_source_locators(
+    document_id: str,
+    request: SourceLocatorResolveRequest,
+    session: Annotated[Session, Depends(get_db_session)],
+    uploads_dir: Annotated[Path, Depends(get_uploads_dir)],
+):
+    document = DocumentRepository(session).get_by_id(document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    service = SourceLocatorService(
+        document_unit_repository=DocumentUnitRepository(session),
+        uploads_dir=uploads_dir,
+    )
+    try:
+        citations = service.resolve(
+            document=document,
+            citations=[citation.model_dump() for citation in request.citations],
+        )
+        session.commit()
+    except ValueError as exc:
+        session.rollback()
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        session.rollback()
+        raise HTTPException(status_code=500, detail="Source locator resolution failed") from exc
+    return {
+        "code": 200,
+        "message": "文档来源定位成功",
+        "data": {"citations": citations},
     }
 
 
@@ -405,6 +492,16 @@ def _save_upload_file(path: Path, content: bytes) -> None:
 
 def _uploaded_file_path(file_path: str, *, uploads_dir: Path) -> Path:
     return uploads_dir / Path(file_path).name
+
+
+def _safe_uploaded_file_path(file_path: str, *, uploads_dir: Path) -> Path | None:
+    uploads_root = uploads_dir.resolve()
+    candidate = _uploaded_file_path(file_path, uploads_dir=uploads_root).resolve()
+    try:
+        candidate.relative_to(uploads_root)
+    except ValueError:
+        return None
+    return candidate
 
 
 def _make_outline_confirmation_service(session: Session) -> OutlineConfirmationService:

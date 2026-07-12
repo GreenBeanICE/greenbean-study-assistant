@@ -45,6 +45,28 @@ describe("documentApi", () => {
     expect(result.outlineCandidates).toHaveLength(2);
   });
 
+  it("上传连接断开时返回中文网络原因", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+
+    await expect(uploadDocument(
+      new File(["pdf"], "cours.pdf", { type: "application/pdf" }),
+    )).rejects.toMatchObject({
+      type: "network",
+      message: "无法连接到服务，请检查网络连接或确认后端服务已启动",
+    });
+  });
+
+  it("上传遇到 HTTP 500 时返回中文服务端原因", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 500 })));
+
+    await expect(uploadDocument(
+      new File(["pdf"], "cours.pdf", { type: "application/pdf" }),
+    )).rejects.toMatchObject({
+      status: 500,
+      message: "服务内部发生错误，请稍后重试",
+    });
+  });
+
   it("confirms an outline candidate and maps formal sections", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,

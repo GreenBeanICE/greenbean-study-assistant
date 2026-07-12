@@ -1,5 +1,6 @@
 import type { ContentBlock, SourceCitation, SourcePage } from "../../../types/section";
 import { apiUrl } from "../../../lib/apiBase";
+import { apiFetch, createApiError } from "../../../lib/apiError";
 
 interface ApiSourceCitation {
   id: string;
@@ -9,6 +10,16 @@ interface ApiSourceCitation {
   source_text: string;
   start_char: number;
   end_char: number;
+  locator?: {
+    surface_number: number;
+    kind: "surface" | "regions";
+    regions?: Array<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    }>;
+  } | null;
 }
 
 interface ApiAnalysisSentence {
@@ -40,13 +51,12 @@ interface ApiAnalysisResponse {
   };
 }
 
-interface ApiErrorDetail {
-  code?: string;
-  message?: string;
-}
-
-interface ApiErrorResponse {
-  detail?: string | ApiErrorDetail;
+interface ApiSavedSectionAnalysesResponse {
+  code: number;
+  message: string;
+  data: {
+    analyses: ApiAnalysisResponse["data"][];
+  };
 }
 
 export interface SectionAnalysisViewModel {
@@ -54,20 +64,8 @@ export interface SectionAnalysisViewModel {
   sourcePages: SourcePage[];
 }
 
-export class SectionAnalysisApiError extends Error {
-  readonly status: number;
-  readonly code: string | null;
-
-  constructor(message: string, options: { status: number; code?: string | null }) {
-    super(message);
-    this.name = "SectionAnalysisApiError";
-    this.status = options.status;
-    this.code = options.code ?? null;
-  }
-}
-
 export async function analyzeSection(sectionId: string): Promise<SectionAnalysisViewModel> {
-  const response = await fetch(apiUrl(`/api/analysis/sections/${encodeURIComponent(sectionId)}`), {
+  const response = await apiFetch(apiUrl(`/api/analysis/sections/${encodeURIComponent(sectionId)}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -76,30 +74,26 @@ export async function analyzeSection(sectionId: string): Promise<SectionAnalysis
     }),
   });
   if (!response.ok) {
-    throw await buildApiError(response);
+    throw await createApiError(response);
   }
   const payload = (await response.json()) as ApiAnalysisResponse;
   return mapSectionAnalysis(payload.data.content_json);
 }
 
-async function buildApiError(response: Response): Promise<SectionAnalysisApiError> {
-  let payload: ApiErrorResponse | null = null;
-  try {
-    payload = (await response.json()) as ApiErrorResponse;
-  } catch {
-    payload = null;
-  }
-  const detail = payload?.detail;
-  if (detail && typeof detail === "object") {
-    return new SectionAnalysisApiError(detail.message ?? `Section analysis failed: ${response.status}`, {
-      status: response.status,
-      code: detail.code ?? null,
-    });
-  }
-  return new SectionAnalysisApiError(
-    typeof detail === "string" ? detail : `Section analysis failed: ${response.status}`,
-    { status: response.status },
+export async function listSavedSectionAnalyses(
+  documentId: string,
+  language = "zh",
+): Promise<SectionAnalysisViewModel[]> {
+  const query = new URLSearchParams({ language });
+  const response = await apiFetch(
+    `${apiUrl(`/api/analysis/documents/${encodeURIComponent(documentId)}/sections`)}?${query}`,
+    { method: "GET" },
   );
+  if (!response.ok) {
+    throw await createApiError(response);
+  }
+  const payload = (await response.json()) as ApiSavedSectionAnalysesResponse;
+  return payload.data.analyses.map((analysis) => mapSectionAnalysis(analysis.content_json));
 }
 
 function mapSectionAnalysis(output: ApiSectionAnalysisOutput): SectionAnalysisViewModel {
@@ -129,6 +123,13 @@ function mapCitation(citation: ApiSourceCitation): SourceCitation {
     sourceText: citation.source_text,
     startChar: citation.start_char,
     endChar: citation.end_char,
+    locator: citation.locator
+      ? {
+          surfaceNumber: citation.locator.surface_number,
+          kind: citation.locator.kind,
+          regions: citation.locator.regions?.map((region) => ({ ...region })),
+        }
+      : undefined,
   };
 }
 

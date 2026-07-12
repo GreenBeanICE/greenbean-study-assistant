@@ -1,5 +1,7 @@
 ﻿from unittest.mock import AsyncMock, MagicMock, patch
 
+import asyncio
+
 import pytest
 
 from app.agents.analysis_agent import AnalysisAgent
@@ -136,6 +138,12 @@ class FakeSectionAnalysisAgent:
         return self.output
 
 
+class BlockingSectionAnalysisAgent:
+    async def generate_section_analysis(self, **_kwargs) -> dict:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
 class FakeAnalysisResultRepository:
     def __init__(self):
         self.saved = []
@@ -224,6 +232,29 @@ async def test_section_analysis_service_rejects_completed_sentence_without_citat
     )
 
     with pytest.raises(ValueError, match="completed section analysis requires citations"):
+        await service.analyze_section(
+            section_id="sec-1",
+            language="zh",
+            model_name=None,
+            prompt_version="section-analysis-v1",
+        )
+
+    assert repository.saved == []
+
+
+@pytest.mark.asyncio
+async def test_section_analysis_service_stops_waiting_after_configured_timeout():
+    from app.services.analysis_service import SectionAnalysisService
+
+    repository = FakeAnalysisResultRepository()
+    service = SectionAnalysisService(
+        context_builder=FakeSectionContextBuilder(),
+        analysis_agent=BlockingSectionAnalysisAgent(),
+        analysis_result_repository=repository,
+        analysis_timeout_seconds=0.01,
+    )
+
+    with pytest.raises(TimeoutError):
         await service.analyze_section(
             section_id="sec-1",
             language="zh",

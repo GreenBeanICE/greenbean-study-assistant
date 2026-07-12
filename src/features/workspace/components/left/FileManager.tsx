@@ -5,6 +5,8 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import { normalizeApiError } from "../../../../lib/apiError";
+import { useToast } from "../../../../components/toast/ToastProvider";
 
 /* ------------------------------------------------------------------ */
 /*  类型定义                                                           */
@@ -81,8 +83,8 @@ export default function FileManager({
   onUploadFile,
   onDeleteFile,
 }: FileManagerProps) {
+  const { error: showError } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgressState | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [internalFiles, setInternalFiles] = useState<FileItem[]>([]);
@@ -141,7 +143,6 @@ export default function FileManager({
       const fileSize = `${(file.size / 1024 / 1024).toFixed(1)} MB`;
       if (onUploadFile) {
         try {
-          setUploadError(null);
           setUploadProgress({
             fileName: file.name,
             fileSize,
@@ -171,15 +172,13 @@ export default function FileManager({
             stage: "completed",
           });
         } catch (error: unknown) {
-          const message = error instanceof Error ? error.message : "请确认后端服务已启动";
-          setUploadError(`上传失败：${message}`);
+          showError("上传失败", normalizeApiError(error).message);
           setUploadProgress(null);
         } finally {
           (e.target as HTMLInputElement).value = "";
         }
         return;
       }
-      setUploadError(null);
       const newFile: FileItem = {
         id: uid(),
         name: file.name,
@@ -192,7 +191,7 @@ export default function FileManager({
       setInternalFiles((prev) => [newFile, ...prev]);
     }
     (e.target as HTMLInputElement).value = "";
-  }, [onUploadFile]);
+  }, [onUploadFile, showError]);
 
   /** 右键打开菜单 */
   const handleContextMenu = useCallback((e: React.MouseEvent, fileId: string) => {
@@ -215,11 +214,10 @@ export default function FileManager({
       return;
     }
     Promise.resolve(onDeleteFile(fileId)).then(removeFile).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : "删除失败";
-      setUploadError(`删除失败：${message}`);
+      showError("删除失败", normalizeApiError(error).message);
       closeContextMenu();
     });
-  }, [closeContextMenu, onDeleteFile]);
+  }, [closeContextMenu, onDeleteFile, showError]);
 
   /** 开始重命名 */
   const handleStartRename = useCallback((fileId: string) => {
@@ -371,11 +369,6 @@ export default function FileManager({
             className="w-full h-7 pl-7 pr-2 rounded-lg bg-black/5 text-[11px] text-neutral-600 placeholder-neutral-400 outline-none border-none focus:ring-1 focus:ring-blue-500/30 transition-all"
           />
         </div>
-        {uploadError && (
-          <p className="mt-2 rounded-md bg-red-50 px-2 py-1 text-[11px] leading-5 text-red-600">
-            {uploadError}
-          </p>
-        )}
       </div>
 
       {/* 文件夹树 */}

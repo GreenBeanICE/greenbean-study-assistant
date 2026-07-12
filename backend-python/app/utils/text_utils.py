@@ -2,7 +2,57 @@
 文本工具模块，用于封装清洗、截断和格式化辅助逻辑。
 """
 import re
+import unicodedata
 from typing import List, Optional
+
+
+_SPACING_DIACRITICS = {
+    "´": "\u0301",  # acute accent
+    "ˆ": "\u0302",  # circumflex accent
+    "¨": "\u0308",  # diaeresis
+    "˜": "\u0303",  # tilde
+    "¸": "\u0327",  # cedilla
+}
+_SPACING_DIACRITIC_PATTERN = re.compile(
+    rf"(?P<accent>[{''.join(_SPACING_DIACRITICS)}])(?P<letter>[^\W\d_])",
+    re.UNICODE,
+)
+_FRENCH_GRAVE_PATTERN = re.compile(r"`(?P<letter>[AaEeUu])(?![A-Za-z]*`)")
+
+
+def _compose_diacritic(letter: str, combining_mark: str, original: str) -> str:
+    candidate = unicodedata.normalize("NFC", letter + combining_mark)
+    if len(candidate) == 1 and unicodedata.category(candidate).startswith("L"):
+        return candidate
+    return original
+
+
+def normalize_pdf_text(text: str) -> str:
+    """Normalize safely composable spacing diacritics emitted by PDF fonts."""
+    if not text:
+        return ""
+
+    normalized = unicodedata.normalize("NFC", text)
+
+    def replace_spacing_diacritic(match: re.Match[str]) -> str:
+        return _compose_diacritic(
+            match.group("letter"),
+            _SPACING_DIACRITICS[match.group("accent")],
+            match.group(0),
+        )
+
+    normalized = _SPACING_DIACRITIC_PATTERN.sub(
+        replace_spacing_diacritic,
+        normalized,
+    )
+    return _FRENCH_GRAVE_PATTERN.sub(
+        lambda match: _compose_diacritic(
+            match.group("letter"),
+            "\u0300",
+            match.group(0),
+        ),
+        normalized,
+    )
 
 
 def clean_text(text: str) -> str:

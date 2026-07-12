@@ -13,10 +13,17 @@ from app.rag.context_builder import SectionNotFoundError, SectionPageRangeMissin
 
 
 class FakeSectionAnalysisService:
-    def __init__(self, result: AnalysisResult | None = None, error: Exception | None = None):
+    def __init__(
+        self,
+        result: AnalysisResult | None = None,
+        error: Exception | None = None,
+        saved_results: list[AnalysisResult] | None = None,
+    ):
         self.result = result
         self.error = error
+        self.saved_results = saved_results or []
         self.calls: list[dict] = []
+        self.list_calls: list[dict] = []
 
     async def analyze_section(
         self,
@@ -38,6 +45,15 @@ class FakeSectionAnalysisService:
             raise self.error
         assert self.result is not None
         return self.result
+
+    def list_saved_section_analyses(
+        self,
+        *,
+        document_id: str,
+        language: str,
+    ) -> list[AnalysisResult]:
+        self.list_calls.append({"document_id": document_id, "language": language})
+        return self.saved_results
 
 
 def traceable_analysis_result() -> AnalysisResult:
@@ -127,6 +143,26 @@ def test_analyze_section_returns_sentence_level_citations(client):
     ]
 
 
+def test_list_saved_section_analyses_returns_persisted_results_without_generation(client):
+    fake_service = FakeSectionAnalysisService(saved_results=[traceable_analysis_result()])
+    override_analysis_service(fake_service)
+
+    response = client.get(
+        "/api/analysis/documents/doc-1/sections",
+        params={"language": "zh"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["code"] == 200
+    assert body["message"] == "已保存小节分析读取完成"
+    assert len(body["data"]["analyses"]) == 1
+    assert body["data"]["analyses"][0]["section_id"] == "sec-1"
+    assert body["data"]["analyses"][0]["content_json"]["status"] == "completed"
+    assert fake_service.list_calls == [{"document_id": "doc-1", "language": "zh"}]
+    assert fake_service.calls == []
+
+
 def test_analyze_section_returns_404_when_section_missing(client):
     fake_service = FakeSectionAnalysisService(error=SectionNotFoundError("Section not found: missing"))
     override_analysis_service(fake_service)
@@ -176,6 +212,27 @@ def test_analyze_section_returns_503_when_provider_secret_invalid(client):
     assert response.json()["detail"] == {
         "code": "AI_PROVIDER_NOT_CONFIGURED",
         "message": "尚未配置 AI 模型服务",
+    }
+
+
+def test_analyze_section_returns_504_when_analysis_times_out():
+    fake_service = FakeSectionAnalysisService(error=TimeoutError("section analysis timed out"))
+    app.dependency_overrides.clear()
+    override_analysis_service(fake_service)
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as timeout_client:
+            response = timeout_client.post(
+                "/api/analysis/sections/sec-1",
+                json={"language": "zh"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 504
+    assert response.json()["detail"] == {
+        "code": "SECTION_ANALYSIS_TIMEOUT",
+        "message": "小节解析超时，请重试",
     }
 
 

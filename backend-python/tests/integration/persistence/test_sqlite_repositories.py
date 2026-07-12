@@ -174,6 +174,49 @@ def test_analysis_result_repository_updates_existing_section_analysis(session_fa
     assert persisted.prompt_version == "section-analysis-v2"
 
 
+def test_analysis_result_repository_lists_saved_section_analyses_by_document_and_language(
+    session_factory,
+):
+    document, unit, section, *_ = make_core_learning_data()
+    chinese_result = AnalysisResult(
+        document_id=document.id,
+        section_id=section.id,
+        analysis_type=AnalysisType.SECTION,
+        language="zh",
+        content_markdown="已保存的中文解析",
+        content_json={"version": "zh"},
+        prompt_version="section-analysis-v1",
+    )
+    french_result = AnalysisResult(
+        document_id=document.id,
+        section_id=section.id,
+        analysis_type=AnalysisType.SECTION,
+        language="fr",
+        content_markdown="Analyse enregistrée",
+        content_json={"version": "fr"},
+        prompt_version="section-analysis-v1",
+    )
+
+    with session_factory() as session:
+        DocumentRepository(session).save(document)
+        DocumentUnitRepository(session).save(unit)
+        SectionRepository(session).save(section)
+        repository = AnalysisResultRepository(session)
+        repository.save(chinese_result)
+        repository.save(french_result)
+        session.commit()
+
+    with session_factory() as session:
+        persisted = AnalysisResultRepository(session).list_section_analyses_by_document(
+            document.id,
+            language="zh",
+        )
+
+    assert [result.id for result in persisted] == [chinese_result.id]
+    assert persisted[0].section_id == section.id
+    assert persisted[0].content_json == {"version": "zh"}
+
+
 def test_embedding_repository_saves_chunk_embedding_and_traces_to_document_unit(session_factory):
     document, unit, _, chunk, *_ = make_core_learning_data()
 

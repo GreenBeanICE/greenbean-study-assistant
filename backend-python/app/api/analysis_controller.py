@@ -123,6 +123,14 @@ async def analyze_section(
                 "message": "尚未配置 AI 模型服务",
             },
         ) from exc
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "code": "SECTION_ANALYSIS_TIMEOUT",
+                "message": "小节解析超时，请重试",
+            },
+        ) from exc
     except (EmbeddingProviderNotFoundError, ProviderNotFoundError, ProviderConfigurationError) as exc:
         raise HTTPException(
             status_code=503,
@@ -138,6 +146,25 @@ async def analyze_section(
         "code": 200,
         "message": "小节分析完成",
         "data": _analysis_result_to_dict(result),
+    }
+
+
+@router.get("/documents/{document_id}/sections")
+def list_saved_section_analyses(
+    document_id: str,
+    service: Annotated[SectionAnalysisService, Depends(get_section_analysis_service)],
+    language: str = "zh",
+):
+    results = service.list_saved_section_analyses(
+        document_id=document_id,
+        language=language,
+    )
+    return {
+        "code": 200,
+        "message": "已保存小节分析读取完成",
+        "data": {
+            "analyses": [_analysis_result_to_dict(result) for result in results],
+        },
     }
 
 

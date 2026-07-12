@@ -5,6 +5,7 @@ import WorkspacePage, { workspaceReducer } from "./WorkspacePage";
 import type { WorkspaceState } from "../type";
 import type { FileItem, Folder } from "../components/left/FileManager";
 import type { ContentBlock, FootnoteReference, SectionNode, SourcePage } from "../../../types/section";
+import { ToastProvider } from "../../../components/toast/ToastProvider";
 
 function createTestState(): WorkspaceState {
   return {
@@ -136,7 +137,11 @@ const legacyWorkspaceProps = {
 };
 
 function renderLegacyWorkspace() {
-  return render(<WorkspacePage {...legacyWorkspaceProps} />);
+  return render(
+    <ToastProvider>
+      <WorkspacePage {...legacyWorkspaceProps} />
+    </ToastProvider>,
+  );
 }
 
 function expandLegacyCourseFolder() {
@@ -275,6 +280,27 @@ describe("WorkspacePage", () => {
 
     await waitFor(() => {
       expect(screen.getByText("尚未配置 AI 模型服务")).toBeDefined();
+    });
+  });
+
+  it("小节解析超时时退出解析状态并显示可重试错误", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 504,
+      json: async () => ({
+        detail: {
+          code: "SECTION_ANALYSIS_TIMEOUT",
+          message: "小节解析超时，请重试",
+        },
+      }),
+    }));
+    renderLegacyWorkspace();
+    selectLegacyCourseFile();
+    fireEvent.click(screen.getByText((content) => content.includes("第三章：方法论")));
+
+    expect(await screen.findByText("小节解析超时，请重试")).toBeDefined();
+    await waitFor(() => {
+      expect(screen.queryByLabelText("第三章：方法论 正在解析")).toBeNull();
     });
   });
 
@@ -1133,6 +1159,38 @@ describe("WorkspacePage", () => {
     );
   });
 
+  it("后端启动稍晚时自动重试并恢复持久化文档", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("backend is starting"))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: {
+            documents: [
+              {
+                id: "doc-recovered",
+                filename: "recovered-course.pdf",
+                title: "recovered-course",
+                file_type: "pdf",
+                file_path: "data/uploads/doc-recovered-recovered-course.pdf",
+                page_count: 12,
+                status: "parsed",
+              },
+            ],
+          },
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+
+    expect(await screen.findByText("recovered-course.pdf", undefined, { timeout: 2_000 })).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("暂无文档")).toBeNull();
+  });
+
   it("上传后进入章节视图再返回文件列表时仍显示已上传文件", async () => {
     const fetchMock = vi
       .fn()
@@ -1227,11 +1285,18 @@ describe("WorkspacePage", () => {
                 id: "sec-saved",
                 title: "已保存 AI 大纲章节",
                 level: 1,
-                order_index: 0,
-                parent_section_id: null,
-              },
-            ],
-          },
+                  order_index: 0,
+                  parent_section_id: null,
+                },
+              ],
+            },
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: { analyses: [] },
         }),
       });
     vi.stubGlobal("fetch", fetchMock);
@@ -1245,6 +1310,109 @@ describe("WorkspacePage", () => {
       expect.objectContaining({ method: "GET" }),
     );
     expect(screen.queryByText("暂无章节数据")).toBeNull();
+  });
+
+  it("重新选择文档时恢复已保存的小节解析且点击后不重新调用模型", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "http://127.0.0.1:8000/api/documents") {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              documents: [
+                {
+                  id: "doc-persisted",
+                  filename: "persisted-course.pdf",
+                  title: "persisted-course",
+                  file_type: "pdf",
+                  file_path: "data/uploads/doc-persisted-persisted-course.pdf",
+                  page_count: 33,
+                  status: "parsed",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (url === "http://127.0.0.1:8000/api/documents/doc-persisted/sections") {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              sections: [
+                {
+                  id: "sec-saved",
+                  title: "已保存 AI 大纲章节",
+                  level: 1,
+                  order_index: 0,
+                  parent_section_id: null,
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (
+        url === "http://127.0.0.1:8000/api/analysis/documents/doc-persisted/sections?language=zh" &&
+        init?.method === "GET"
+      ) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              analyses: [
+                {
+                  id: "analysis-saved",
+                  document_id: "doc-persisted",
+                  section_id: "sec-saved",
+                  analysis_type: "section",
+                  language: "zh",
+                  content_markdown: "已恢复的解析内容。",
+                  content_json: {
+                    section_id: "sec-saved",
+                    section_title: "已保存 AI 大纲章节",
+                    status: "completed",
+                    sentences: [
+                      {
+                        id: "saved-sentence",
+                        text: "重新启动后直接展示已保存的解析内容。",
+                        citations: [],
+                      },
+                    ],
+                    source_pages: [],
+                  },
+                  model_name: "test-model",
+                  prompt_version: "section-analysis-v1",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<WorkspacePage />);
+    fireEvent.click(await screen.findByText("persisted-course.pdf"));
+
+    expect(await screen.findByLabelText("已保存 AI 大纲章节 解析完成")).toBeDefined();
+    fireEvent.click(screen.getByText((content) => content.includes("已保存 AI 大纲章节")));
+    expect(await screen.findByText("重新启动后直接展示已保存的解析内容。")).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8000/api/analysis/documents/doc-persisted/sections?language=zh",
+      expect.objectContaining({ method: "GET" }),
+    );
+    expect(
+      fetchMock.mock.calls.filter(
+        ([url, options]) =>
+          String(url).includes("/api/analysis/sections/") && options?.method === "POST",
+      ),
+    ).toHaveLength(0);
   });
 
   it("文件列表中的已上传文档可以删除", async () => {
@@ -1293,6 +1461,178 @@ describe("WorkspacePage", () => {
     expect(screen.queryByText("delete-me.pdf")).toBeNull();
   });
 
+  it("删除当前文档后清空解析正文和原文来源", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/documents")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              documents: [
+                {
+                  id: "doc-delete-current",
+                  filename: "current-document.pdf",
+                  title: "current-document",
+                  file_type: "pdf",
+                  file_path: "data/uploads/doc-delete-current-current-document.pdf",
+                  page_count: 1,
+                  status: "parsed",
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (url.endsWith("/api/documents/doc-delete-current/sections")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              sections: [
+                {
+                  id: "sec-delete-current",
+                  title: "待删除文档章节",
+                  level: 1,
+                  order_index: 0,
+                  parent_section_id: null,
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (url.endsWith("/api/analysis/documents/doc-delete-current/sections?language=zh")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 200,
+            data: {
+              analyses: [
+                {
+                  id: "analysis-delete-current",
+                  document_id: "doc-delete-current",
+                  section_id: "sec-delete-current",
+                  analysis_type: "section",
+                  language: "zh",
+                  content_json: {
+                    section_id: "sec-delete-current",
+                    section_title: "待删除文档章节",
+                    status: "completed",
+                    sentences: [
+                      {
+                        id: "line-delete-current",
+                        text: "这是待删除文档的解析正文。",
+                        citations: [
+                          {
+                            id: "citation-delete-current",
+                            page: 1,
+                            document_unit_id: "unit-delete-current",
+                            chunk_id: "chunk-delete-current",
+                            source_text: "这是待删除文档的原文来源。",
+                            start_char: 0,
+                            end_char: 15,
+                          },
+                        ],
+                      },
+                    ],
+                    source_pages: [
+                      {
+                        page: 1,
+                        document_unit_id: "unit-delete-current",
+                        text: "这是待删除文档的原文来源。",
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          }),
+        };
+      }
+      if (url.endsWith("/api/documents/doc-delete-current/source-view")) {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({ detail: "Source view unavailable in this deletion test" }),
+        };
+      }
+      if (url.endsWith("/api/documents/doc-delete-current") && init?.method === "DELETE") {
+        return {
+          ok: true,
+          json: async () => ({ code: 200, data: { deleted: true } }),
+        };
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const deletedDocumentContent: ContentBlock = {
+      id: "block-delete-current",
+      sectionId: "sec-delete-current",
+      title: "待删除文档章节",
+      contentType: "text",
+      lines: [
+        {
+          id: "line-delete-current",
+          text: "这是待删除文档的解析正文。",
+          type: "paragraph",
+          citations: [
+            {
+              id: "citation-delete-current",
+              page: 1,
+              documentUnitId: "unit-delete-current",
+              chunkId: "chunk-delete-current",
+              sourceText: "这是待删除文档的原文来源。",
+              startChar: 0,
+              endChar: 15,
+            },
+          ],
+        },
+      ],
+    };
+    const deletedDocumentSource: SourcePage = {
+      page: 1,
+      documentUnitId: "unit-delete-current",
+      text: "这是待删除文档的原文来源。",
+    };
+
+    render(
+      <WorkspacePage
+        initialContentBlocks={[deletedDocumentContent]}
+        initialSourcePages={[deletedDocumentSource]}
+      />,
+    );
+
+    fireEvent.click(await screen.findByText("current-document.pdf"));
+    fireEvent.click(await screen.findByText((content) => content.includes("待删除文档章节")));
+    const parsedSentence = screen.getByText("这是待删除文档的解析正文。");
+    fireEvent.contextMenu(parsedSentence);
+    fireEvent.click(screen.getByText("显示来源"));
+    expect(screen.getByText("这是待删除文档的原文来源。")).toBeDefined();
+
+    fireEvent.click(screen.getByTitle("返回文件列表"));
+    const fileButton = screen.getByText("current-document.pdf").closest("button");
+    expect(fileButton).toBeDefined();
+    fireEvent.contextMenu(fileButton!);
+    fireEvent.click(screen.getByText("删除"));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "http://127.0.0.1:8000/api/documents/doc-delete-current",
+        expect.objectContaining({ method: "DELETE" }),
+      );
+    });
+    expect(screen.queryByText("current-document.pdf")).toBeNull();
+    expect(screen.queryByText("这是待删除文档的解析正文。")).toBeNull();
+    expect(screen.queryByText("这是待删除文档的原文来源。")).toBeNull();
+    expect(document.querySelectorAll("[data-source-highlight='true']")).toHaveLength(0);
+    expect(screen.getByText("选择章节查看内容")).toBeDefined();
+    expect(screen.getByText("选择解析文本后右键显示来源")).toBeDefined();
+  });
+
   it("重新生成大纲会替换当前章节树", async () => {
     const fetchMock = vi
       .fn()
@@ -1330,6 +1670,13 @@ describe("WorkspacePage", () => {
               },
             ],
           },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          code: 200,
+          data: { analyses: [] },
         }),
       })
       .mockResolvedValueOnce({

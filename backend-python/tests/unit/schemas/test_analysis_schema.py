@@ -66,3 +66,33 @@ def test_draft_section_analysis_allows_uncited_sentence_for_review():
 
     assert output.status == "draft"
     assert output.sentences[0].citations == []
+
+
+def test_source_citation_keeps_format_neutral_region_locator():
+    payload = _valid_output_payload()
+    payload["sentences"][0]["citations"][0]["locator"] = {
+        "surface_number": 1,
+        "kind": "regions",
+        "regions": [
+            {
+                "x": 0.1,
+                "y": 0.2,
+                "width": 0.6,
+                "height": 0.04,
+            }
+        ],
+    }
+
+    output = SectionAnalysisOutput.model_validate(payload)
+    locator = output.sentences[0].citations[0].locator
+
+    assert locator.surface_number == 1
+    assert locator.kind == "regions"
+    assert locator.regions[0].x == 0.1
+    assert locator.regions[0].width == 0.6
+
+
+def test_source_citation_remains_compatible_without_locator():
+    output = SectionAnalysisOutput.model_validate(_valid_output_payload())
+
+    assert output.sentences[0].citations[0].locator is None

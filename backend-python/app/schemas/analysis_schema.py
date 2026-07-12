@@ -66,6 +66,23 @@ class AnalysisOutput(BaseModel):
     )
 
 
+class SourceRegion(BaseModel):
+    """格式无关的来源区域，坐标均相对于页面表面归一化到 0～1。"""
+
+    x: float = Field(..., ge=0, le=1)
+    y: float = Field(..., ge=0, le=1)
+    width: float = Field(..., gt=0, le=1)
+    height: float = Field(..., gt=0, le=1)
+
+
+class SourceLocator(BaseModel):
+    """引用在原始文档渲染表面中的位置。"""
+
+    surface_number: int = Field(..., ge=1)
+    kind: Literal["surface", "regions"] = "surface"
+    regions: list[SourceRegion] = Field(default_factory=list)
+
+
 class SourceCitation(BaseModel):
     id: str = Field(..., description="Citation ID")
     page: int | None = Field(default=None, description="Source page number")
@@ -74,6 +91,10 @@ class SourceCitation(BaseModel):
     source_text: str = Field(..., description="Original text supporting the sentence")
     start_char: int = Field(..., ge=0, description="Start character offset in source page text")
     end_char: int = Field(..., ge=0, description="End character offset in source page text")
+    locator: SourceLocator | None = Field(
+        default=None,
+        description="Format-neutral location in the original rendered document",
+    )
 
     @model_validator(mode="after")
     def validate_char_range(self) -> "SourceCitation":
