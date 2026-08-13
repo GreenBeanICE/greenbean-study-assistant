@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ChatMessageModel
@@ -27,6 +28,30 @@ class ChatMessageRepository:
         model = self.session.get(ChatMessageModel, message_id)
         if model is None:
             return None
+        return self._to_entity(model)
+
+    def list_by_session(
+        self,
+        session_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[ChatMessage]:
+        if limit is not None and limit <= 0:
+            return []
+
+        statement = (
+            select(ChatMessageModel)
+            .where(ChatMessageModel.session_id == session_id)
+            .order_by(ChatMessageModel.created_at.desc(), ChatMessageModel.id.desc())
+        )
+        if limit is not None:
+            statement = statement.limit(limit)
+        models = list(self.session.execute(statement).scalars().all())
+        models.reverse()
+        return [self._to_entity(model) for model in models]
+
+    @staticmethod
+    def _to_entity(model: ChatMessageModel) -> ChatMessage:
         return ChatMessage(
             id=model.id,
             session_id=model.session_id,

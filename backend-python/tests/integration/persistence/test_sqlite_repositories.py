@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import sqlite3
 
 import pytest
@@ -371,4 +372,90 @@ def test_provider_config_repository_update(session_factory):
         session.commit()
     with session_factory() as session:
         assert ProviderConfigRepository(session).get_by_id(config.id).name == "updated"
+
+
+def test_chat_session_repository_lists_only_requested_workspace_by_recent_update(
+    session_factory,
+):
+    started_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    older = ChatSession(
+        id="chat-older",
+        workspace_id="workspace-1",
+        title="旧会话",
+        created_at=started_at,
+        updated_at=started_at,
+    )
+    newer = ChatSession(
+        id="chat-newer",
+        workspace_id="workspace-1",
+        title="新会话",
+        created_at=started_at + timedelta(hours=1),
+        updated_at=started_at + timedelta(hours=2),
+    )
+    outside = ChatSession(
+        id="chat-outside",
+        workspace_id="workspace-2",
+        title="其他工作区会话",
+        created_at=started_at + timedelta(hours=3),
+        updated_at=started_at + timedelta(hours=3),
+    )
+
+    with session_factory() as session:
+        repository = ChatSessionRepository(session)
+        for chat_session in (older, newer, outside):
+            repository.save(chat_session)
+        session.commit()
+
+    with session_factory() as session:
+        sessions = ChatSessionRepository(session).list_by_workspace("workspace-1")
+
+    assert [chat_session.id for chat_session in sessions] == ["chat-newer", "chat-older"]
+
+
+def test_chat_message_repository_lists_session_history_in_order_and_limits_from_tail(
+    session_factory,
+):
+    started_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    chat_session = ChatSession(
+        id="chat-history",
+        workspace_id="workspace-1",
+        title="历史会话",
+        created_at=started_at,
+        updated_at=started_at,
+    )
+    messages = [
+        ChatMessage(
+            id=f"history-{index}",
+            session_id=chat_session.id,
+            role=MessageRole.USER if index % 2 == 0 else MessageRole.AGENT,
+            content=f"消息 {index}",
+            source_context_json=(
+                {"citations": [{"chunk_id": "chunk-1"}]} if index == 2 else None
+            ),
+            created_at=started_at + timedelta(minutes=index),
+        )
+        for index in range(3)
+    ]
+
+    with session_factory() as session:
+        ChatSessionRepository(session).save(chat_session)
+        repository = ChatMessageRepository(session)
+        for message in reversed(messages):
+            repository.save(message)
+        session.commit()
+
+    with session_factory() as session:
+        repository = ChatMessageRepository(session)
+        all_messages = repository.list_by_session(chat_session.id)
+        latest_messages = repository.list_by_session(chat_session.id, limit=2)
+
+    assert [message.id for message in all_messages] == [
+        "history-0",
+        "history-1",
+        "history-2",
+    ]
+    assert [message.id for message in latest_messages] == ["history-1", "history-2"]
+    assert latest_messages[-1].source_context_json == {
+        "citations": [{"chunk_id": "chunk-1"}]
+    }
 

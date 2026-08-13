@@ -1,7 +1,7 @@
 ﻿from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.enums.message_role import MessageRole
 
@@ -14,23 +14,37 @@ class HistoryMessage(BaseModel):
 ChatMessage = HistoryMessage
 
 
-class ChatRequest(BaseModel):
-    session_id: str = Field(..., description="会话 ID，用于关联对话历史。")
-    query: str = Field(..., description="用户当前提出的问题。")
-    history: list[HistoryMessage] = Field(default_factory=list, description="对话历史记录。")
-    use_extended_context: bool = Field(default=False, description="是否包含小节解析和历史摘要上下文。")
+class ChatMessageCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(..., min_length=1, description="用户当前提出的问题。")
+    section_id: str | None = Field(default=None, description="可选的章节检索范围。")
+    top_k: int = Field(default=5, gt=0, le=20, description="最多召回的语义片段数量。")
+
+    @field_validator("query")
+    @classmethod
+    def validate_query(cls, value: str) -> str:
+        query = value.strip()
+        if not query:
+            raise ValueError("query must not be blank")
+        return query
+
+
+ChatRequest = ChatMessageCreateRequest
 
 
 class ChatResponse(BaseModel):
     session_id: str = Field(..., description="会话 ID。")
     answer: str = Field(..., description="AI 生成的回答。")
-    source_context: list[dict[str, Any]] | None = Field(default=None, description="回答引用的检索上下文。")
+    source_context: list[dict[str, Any]] = Field(default_factory=list, description="回答引用的检索上下文。")
 
 
 class ChatSessionCreateRequest(BaseModel):
-    workspace_id: str = Field(..., description="所属工作区 ID。")
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str = Field(..., min_length=1, description="所属工作区 ID。")
     document_id: str | None = Field(default=None, description="关联文档 ID；工作区级会话时留空。")
-    title: str = Field(..., description="会话标题。")
+    title: str = Field(..., min_length=1, description="会话标题。")
 
 
 class ChatSessionResponse(BaseModel):

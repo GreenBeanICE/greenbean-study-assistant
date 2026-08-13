@@ -6,13 +6,15 @@ sqlite_vec = pytest.importorskip("sqlite_vec")
 
 from app.db.init_db import initialize_database, load_sqlite_vec_extension
 from app.db.orm import create_database_engine, create_session_factory
-from app.entities import Chunk, DocumentRecord, DocumentUnit
+from app.entities import Chunk, DocumentRecord, DocumentUnit, Section
 from app.enums import DocumentFileType
 from app.rag.retriever import SQLiteVecRetriever
 from app.rag.vector_index_builder import SQLiteVecIndexBuilder
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.document_unit_repository import DocumentUnitRepository
+from app.repositories.relationship_repository import ChunkSectionLinkRepository
+from app.repositories.section_repository import SectionRepository
 
 
 @pytest.fixture
@@ -101,3 +103,126 @@ def test_sqlite_vec_index_stores_vectors_and_retrieves_nearest_chunk(session_fac
     assert results[0].text_content == "苹果 香蕉"
     assert results[0].page_number == 1
     assert results[0].distance >= 0
+
+
+def _save_scoped_index(session) -> dict[str, Chunk | Section]:
+    sources = [
+        ("document-a", "workspace-1", "unit-a", "chunk-target", [0.0, 1.0]),
+        ("document-a", "workspace-1", "unit-a", "chunk-unlinked", [0.8, 0.2]),
+        ("document-b", "workspace-1", "unit-b", "chunk-workspace", [0.9, 0.1]),
+        ("document-c", "workspace-2", "unit-c", "chunk-outside", [1.0, 0.0]),
+    ]
+    documents: dict[str, DocumentRecord] = {}
+    units: dict[str, DocumentUnit] = {}
+    chunks: dict[str, Chunk] = {}
+    index_builder = SQLiteVecIndexBuilder(session=session, embedding_dimension=2)
+
+    for document_id, workspace_id, unit_id, chunk_id, vector in sources:
+        if document_id not in documents:
+            documents[document_id] = DocumentRecord(
+                id=document_id,
+                workspace_id=workspace_id,
+                title=document_id,
+                original_filename=f"{document_id}.pdf",
+                file_type=DocumentFileType.PDF,
+                file_path=f"data/uploads/{document_id}.pdf",
+                page_count=1,
+            )
+            DocumentRepository(session).save(documents[document_id])
+        if unit_id not in units:
+            units[unit_id] = DocumentUnit(
+                id=unit_id,
+                document_id=document_id,
+                sequence_index=0,
+                page_number=1,
+                text_content=f"source for {document_id}",
+            )
+            DocumentUnitRepository(session).save(units[unit_id])
+        sequence_index = sum(
+            1 for chunk in chunks.values() if chunk.document_unit_id == unit_id
+        )
+        chunk = Chunk(
+            id=chunk_id,
+            document_unit_id=unit_id,
+            sequence_index=sequence_index,
+            text_content=f"content for {chunk_id}",
+            start_char=sequence_index * 10,
+            end_char=sequence_index * 10 + 8,
+        )
+        ChunkRepository(session).save(chunk)
+        session.flush()
+        index_builder.upsert_chunk_embedding(
+            chunk_id=chunk.id,
+            vector=vector,
+            embedding_model="test-embedding",
+        )
+        chunks[chunk_id] = chunk
+
+    section = Section(
+        id="section-target",
+        document_id="document-a",
+        title="目标章节",
+        level=1,
+        order_index=0,
+        start_page=1,
+        end_page=1,
+    )
+    SectionRepository(session).save(section)
+    session.flush()
+    ChunkSectionLinkRepository(session).save_link(
+        chunk_id="chunk-target",
+        section_id=section.id,
+    )
+    session.commit()
+    return {**chunks, "section": section}
+
+
+def test_sqlite_vec_retriever_filters_results_by_workspace(session_factory):
+    with session_factory() as session:
+        _save_scoped_index(session)
+
+    with session_factory() as session:
+        results = SQLiteVecRetriever(session=session, embedding_dimension=2).search(
+            query_vector=[1.0, 0.0],
+            top_k=2,
+            workspace_id="workspace-1",
+        )
+
+    assert [result.chunk_id for result in results] == [
+        "chunk-workspace",
+        "chunk-unlinked",
+    ]
+
+
+def test_sqlite_vec_retriever_filters_before_top_k_by_document(session_factory):
+    with session_factory() as session:
+        _save_scoped_index(session)
+
+    with session_factory() as session:
+        results = SQLiteVecRetriever(session=session, embedding_dimension=2).search(
+            query_vector=[1.0, 0.0],
+            top_k=2,
+            workspace_id="workspace-1",
+            document_id="document-a",
+        )
+
+    assert [result.chunk_id for result in results] == [
+        "chunk-unlinked",
+        "chunk-target",
+    ]
+
+
+def test_sqlite_vec_retriever_filters_before_top_k_by_section(session_factory):
+    with session_factory() as session:
+        _save_scoped_index(session)
+
+    with session_factory() as session:
+        results = SQLiteVecRetriever(session=session, embedding_dimension=2).search(
+            query_vector=[1.0, 0.0],
+            top_k=1,
+            workspace_id="workspace-1",
+            document_id="document-a",
+            section_id="section-target",
+        )
+
+    assert [result.chunk_id for result in results] == ["chunk-target"]

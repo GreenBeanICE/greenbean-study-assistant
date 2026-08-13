@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import analysis_controller, document_controller
+from app.api import analysis_controller, chat_controller, document_controller
 from app.db.connection import initialize_runtime_database
 from app.providers.base import ProviderConfigurationError
 from app.providers.configure_llm_providers import configure_active_llm_providers
@@ -55,5 +55,6 @@ app.add_middleware(
 # 注册文档上传解析的路由
 app.include_router(document_controller.router, prefix="/api")
 app.include_router(analysis_controller.router, prefix="/api")
+app.include_router(chat_controller.router, prefix="/api")
 
 # ... 你的其他 main.py 配置（如 CORS、其他路由等）

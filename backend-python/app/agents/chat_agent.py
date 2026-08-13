@@ -1,40 +1,112 @@
-from app.agents.classification_agent import RouterAgent
+import json
+from typing import Any
+
+from app.entities import ChatMessage
+from app.enums import MessageRole
 from app.prompts.chat_prompts import CHAT_SYSTEM_PROMPT, CHAT_USER_PROMPT_TPL
 from app.providers.llm_provider_secrets import LLMProviderRole
 from app.providers.registry import ProviderRegistry
-from app.schemas.chat_schema import ChatRequest, ChatResponse
+from app.rag.retriever import ChunkSearchResult
+
+
+INVALID_PROVIDER_RESPONSE = "invalid chat provider response"
 
 
 class ChatAgent:
-    def __init__(self) -> None:
-        self.router = RouterAgent()
-
-    async def generate_response(self, request: ChatRequest) -> ChatResponse:
-        route_decision = await self.router.route_question(request.query)
-        print(f"[CHAT AGENT] 识别到的意图 : {route_decision.route}")
-
-        # TODO : 后续替换为真实的 RAG 检索
-        mock_retrieved_context = (
-            "Le polymorphisme est un concept fondamental en programmation "
-            "orientée objet qui permet à des objets de classes différentes "
-            "d'être traités comme des objets d'une classe commune."
-        )
-
+    async def generate_answer(
+        self,
+        *,
+        question: str,
+        history: list[ChatMessage],
+        retrieved_context: list[ChunkSearchResult],
+    ) -> dict[str, Any]:
         provider = ProviderRegistry.get_active(LLMProviderRole.CHAT)
         response = await provider.chat_completion(
             messages=[
                 {"role": "system", "content": CHAT_SYSTEM_PROMPT},
-                *[{"role": msg.role, "content": msg.content} for msg in request.history],
+                *[
+                    {
+                        "role": self._provider_role(message.role),
+                        "content": message.content,
+                    }
+                    for message in history
+                ],
                 {
                     "role": "user",
                     "content": CHAT_USER_PROMPT_TPL.substitute(
-                        context=mock_retrieved_context,
-                        question=request.query,
+                        context=self._format_context(retrieved_context),
+                        question=question,
                     ),
                 },
             ],
             temperature=0.3,
+            response_format={"type": "json_object"},
         )
+        return self._parse_provider_output(response.content)
 
-        answer = response.content
-        return ChatResponse(session_id=request.session_id, answer=answer)
+    @staticmethod
+    def _provider_role(role: MessageRole) -> str:
+        return "assistant" if role == MessageRole.AGENT else "user"
+
+    @staticmethod
+    def _format_context(retrieved_context: list[ChunkSearchResult]) -> str:
+        sources = []
+        for index, source in enumerate(retrieved_context, start=1):
+            sources.append(
+                "\n".join(
+                    (
+                        f"[Source {index}]",
+                        f"chunk_id={source.chunk_id}",
+                        f"document_unit_id={source.document_unit_id}",
+                        f"page={source.page_number}",
+                        f"content={source.text_content}",
+                    )
+                )
+            )
+        return "\n\n".join(sources)
+
+    @staticmethod
+    def _parse_provider_output(content: str) -> dict[str, Any]:
+        try:
+            payload = json.loads(content)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise _provider_response_error("expected JSON object") from exc
+
+        if not isinstance(payload, dict):
+            raise _provider_response_error("expected JSON object")
+        answer = payload.get("answer")
+        citations = payload.get("citations")
+        if not isinstance(answer, str) or not answer.strip():
+            raise _provider_response_error("answer is required")
+        if not isinstance(citations, list):
+            raise _provider_response_error("citations must be a list")
+
+        required_text_fields = (
+            "id",
+            "chunk_id",
+            "document_unit_id",
+            "source_text",
+        )
+        for citation in citations:
+            if not isinstance(citation, dict):
+                raise _provider_response_error("citation must be an object")
+            if any(
+                not isinstance(citation.get(field), str) or not citation[field]
+                for field in required_text_fields
+            ):
+                raise _provider_response_error("citation fields are required")
+            start_char = citation.get("start_char")
+            end_char = citation.get("end_char")
+            if (
+                not isinstance(start_char, int)
+                or not isinstance(end_char, int)
+                or start_char < 0
+                or end_char <= start_char
+            ):
+                raise _provider_response_error("citation range is invalid")
+
+        return {"answer": answer.strip(), "citations": citations}
+
+
+def _provider_response_error(reason: str) -> ValueError:
+    return ValueError(f"{INVALID_PROVIDER_RESPONSE}: {reason}")

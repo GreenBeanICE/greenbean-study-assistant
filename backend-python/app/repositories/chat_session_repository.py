@@ -1,3 +1,4 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import ChatSessionModel
@@ -27,6 +28,25 @@ class ChatSessionRepository:
         model = self.session.get(ChatSessionModel, session_id)
         if model is None:
             return None
+        return self._to_entity(model)
+
+    def list_by_workspace(self, workspace_id: str) -> list[ChatSession]:
+        models = (
+            self.session.execute(
+                select(ChatSessionModel)
+                .where(ChatSessionModel.workspace_id == workspace_id)
+                .order_by(
+                    ChatSessionModel.updated_at.desc(),
+                    ChatSessionModel.created_at.desc(),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [self._to_entity(model) for model in models]
+
+    @staticmethod
+    def _to_entity(model: ChatSessionModel) -> ChatSession:
         return ChatSession(
             id=model.id,
             workspace_id=model.workspace_id,
